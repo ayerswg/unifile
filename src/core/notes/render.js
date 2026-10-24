@@ -1,414 +1,299 @@
 /**
- * {notes} — the PAGE renderer (pure: marked only, no DOM; `test/notes.test.mjs`).
+ * {notes} — the OUTLINER renderer (pure: marked only, no DOM; `test/notes.test.mjs`).
  *
- * Markdown → HTML through ONE marked instance carrying the notes extensions:
+ * The page is the outline drawn the Roam way: a bullet per block, children
+ * nested with a guide line, a caret to collapse a block with children, the
+ * dot to zoom into it.  Every block's content is inline Markdown (bold,
+ * italic, code, links, images) plus the reference vocabulary:
  *
- *   [[Page]] / [[Page#H]] / [[Page#^id]] / [[Page|alias]]  → <a class="nb-link"> (a page chip; `is-missing`
- *                                                            when no page answers — click creates it)
- *   ![[Page#^id]] on its own line                           → <div class="nb-embed"> with the referenced
- *                                                            block / section / page rendered IN PLACE
- *   #tag                                                    → <a class="nb-tag">
- *   @2026-10-24 / @today                                    → <time class="nb-date">
- *   ^id at a block's end                                    → <span class="nb-id"> (the block's handle)
- *   > [!note] Title / [!tip] [!warning] [!toggle] …         → callouts / a <details> toggle
- *   - [ ] task                                              → <button class="nb-check"> (the page toggles the text)
+ *   [[Page]] #tag #[[tag]] [label]([[Page]])  → <a class="rm-ref">   (`is-tag`; `is-missing` = no page yet)
+ *   ((uid))                                   → <span class="rm-bref"> holding the referenced block's text
+ *   {{embed: ((uid))}}                        → <div class="rm-embed"> with the block AND its children
+ *   {{[[TODO]]}} / [ ]                        → <button class="rm-check"> (the page flips the text)
+ *   - # Heading                               → the content as a heading (rm-h1 … rm-h3)
  *
- * The page is rendered BLOCK BY BLOCK (`renderNote`): every top-level token
- * becomes `<div class="nb" data-doc-from data-doc-to>` so the preview's
- * click-back, the hover handle and the search highlight know where a block
- * lives in the text.  Resolution needs the workspace index (core/notes/index.js);
- * the renderer reads it from a per-call context so the same instance serves
- * embeds and backlinks (rendered in THEIR page's context).
- *
- * The output is not sanitised here — the DSL runs DOMPurify on it (a Node
- * test has no DOM).  Nothing here emits user text unescaped.
+ * Every `<li class="rm-block">` carries `data-doc-from/to` (its own lines),
+ * `data-text-from/to` (its content) and `data-line`, so the preview's
+ * click-back, the inline editor and the search marks know where it lives in
+ * the text.  Resolution needs the workspace index; the renderer reads it from
+ * a per-call context so embeds and linked references render in THEIR page's
+ * context.  Not sanitised here — the DSL runs DOMPurify (a Node test has no
+ * DOM); nothing here emits user text unescaped.
  */
 
 import { Marked } from 'marked';
-import { LINK_RE, TAG_RE, DATE_RE, BLOCK_ID_RE, resolveDateMention, splitBlocks } from './parse.js';
-
-export const CALLOUT_GLYPHS = {
-  note: '✎', info: 'ⓘ', tip: '✦', hint: '✦', important: '❗', warning: '⚠︎', caution: '⚠︎', danger: '⨯',
-  error: '⨯', bug: '⨯', question: '?', help: '?', success: '✓', done: '✓', check: '✓', quote: '❝', cite: '❝',
-  example: '≡', abstract: '≡', summary: '≡', tldr: '≡', todo: '☐', idea: '✦',
-};
+import {
+  PAGE_REF_RE, BLOCK_REF_RE, EMBED_RE, TASK_RE, plainText, ancestors, listValue,
+} from './parse.js';
 
 export function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // ---------------------------------------------------------------------------
-// The render context — what the extensions need to resolve references
+// The render context
 // ---------------------------------------------------------------------------
 
 const ctx = {
-  index: null,        // Index | null
-  pageId: null,       // the page being rendered (for `[[#Heading]]` and embeds)
-  depth: 0,           // embed nesting
-  now: null,          // Date for @today
-  embedStack: [],     // ref keys being embedded (cycle guard)
+  index: null, pageId: null, depth: 0, embedStack: [],
+  collapsed: null,     // Set of block keys folded in the view (uid, else `line:<n>`)
+  editable: false,     // the open page: bullets zoom, content edits
 };
 
 function withContext(patch, fn) {
-  const prev = { ...ctx, embedStack: ctx.embedStack };
+  const prev = { ...ctx };
   Object.assign(ctx, patch);
   try { return fn(); } finally { Object.assign(ctx, prev); }
 }
 
+/** A block's key in the collapsed set. */
+export function blockKey(b) { return b.id ? b.id : `line:${b.line}`; }
+
 // ---------------------------------------------------------------------------
-// Extensions
+// Inline extensions
 // ---------------------------------------------------------------------------
 
-function linkLabel(link, page) {
-  if (link.alias) return link.alias;
-  const name = page ? page.title : (link.target || '');
-  const parts = [];
-  if (link.target) parts.push(name);
-  if (link.heading) parts.push(link.heading);
-  if (link.block) parts.push('^' + link.block);
-  return parts.join(' › ');
+function refHtml(target, label, { tag = false } = {}) {
+  const page = ctx.index?.resolve(target) ?? null;
+  const cls = ['rm-ref', tag ? 'is-tag' : '', page ? '' : 'is-missing'].filter(Boolean).join(' ');
+  const title = page ? page.title : `“${target}” — no page yet (click to create it)`;
+  return `<a class="${cls}" href="#" title="${esc(title)}" data-target="${esc(target)}"${page ? ` data-page="${esc(page.id)}"` : ''}>${label}</a>`;
 }
 
-function linkHtml(link, { embedInline = false } = {}) {
-  const page = link.target ? ctx.index?.resolve(link.target) ?? null : (ctx.pageId && ctx.index ? ctx.index.page(ctx.pageId) : null);
-  const missing = !page;
-  const ref = page && ctx.index ? ctx.index.resolveRef({ target: link.target, heading: link.heading, block: link.block }, ctx.pageId) : null;
-  const dangling = page && !ref && (link.heading || link.block);
-  const cls = ['nb-link', missing ? 'is-missing' : '', dangling ? 'is-dangling' : '', embedInline ? 'is-embed' : ''].filter(Boolean).join(' ');
-  const title = missing ? `No page “${link.target}” yet — click to create it`
-    : dangling ? `“${link.heading ? link.heading : '^' + link.block}” is not in ${page.title}` : page.title;
-  return `<a class="${cls}" href="#" title="${esc(title)}" data-target="${esc(link.target)}"`
-    + (page ? ` data-page="${esc(page.id)}"` : '')
-    + (link.heading ? ` data-heading="${esc(link.heading)}"` : '')
-    + (link.block ? ` data-block="${esc(link.block)}"` : '')
-    + (ref ? ` data-from="${ref.from}" data-to="${ref.to}"` : '')
-    + `><span class="nb-link-mark">${missing ? '+' : '⊛'}</span>${esc(linkLabel(link, page))}</a>`;
-}
-
-function parseLinkToken(m) {
-  const frag = m[3] != null ? m[3].trim() : '';
-  return {
-    embed: m[1] === '!', target: m[2].trim(),
-    heading: frag && !frag.startsWith('^') ? frag : null,
-    block: frag.startsWith('^') ? frag.slice(1) : null,
-    alias: m[4] != null ? m[4].trim() : null,
-  };
-}
-
-const wikilinkExt = {
-  name: 'nbLink', level: 'inline',
-  start(src) { const i = src.indexOf('[['); return i < 0 ? undefined : (i > 0 && src[i - 1] === '!' ? i - 1 : i); },
-  tokenizer(src) {
-    const re = new RegExp('^' + LINK_RE.source);
-    const m = re.exec(src);
-    if (!m) return undefined;
-    const link = parseLinkToken(m);
-    if (!link.target && !link.heading && !link.block) return undefined;
-    return { type: 'nbLink', raw: m[0], link };
+const pageRefExt = {
+  name: 'rmPageRef', level: 'inline',
+  start(src) {
+    const re = new RegExp(PAGE_REF_RE.source, 'u');
+    const m = re.exec(src); if (!m) return undefined;
+    return m[1] != null || m[2] != null ? m.index : m.index + m[3].length;
   },
-  renderer(tok) { return linkHtml(tok.link, { embedInline: tok.link.embed }); },
+  tokenizer(src) {
+    let m = /^\[([^\[\]]+)\]\(\[\[([^\[\]]+?)\]\]\)/.exec(src);
+    if (m) return { type: 'rmPageRef', raw: m[0], target: m[2].trim(), label: m[1], tag: false };
+    m = /^\[\[([^\[\]]+?)\]\]/.exec(src);
+    if (m) { const [t, a] = m[1].split('|'); return { type: 'rmPageRef', raw: m[0], target: t.trim(), label: (a ?? t).trim(), tag: false }; }
+    m = /^#\[\[([^\[\]]+?)\]\]/.exec(src);
+    if (m) return { type: 'rmPageRef', raw: m[0], target: m[1].trim(), label: '#' + m[1].trim(), tag: true };
+    m = /^#([\p{L}_][\p{L}\p{N}_/-]*)/u.exec(src);
+    if (m) { const t = m[1].replace(/\/+$/, ''); return { type: 'rmPageRef', raw: '#' + t, target: t, label: '#' + t, tag: true }; }
+    return undefined;
+  },
+  renderer(tok) { return refHtml(tok.target, esc(tok.label), { tag: tok.tag }); },
 };
 
 const embedExt = {
-  name: 'nbEmbed', level: 'block',
-  start(src) { const m = /(^|\n)[ \t]*!\[\[/.exec(src); return m ? m.index + m[1].length : undefined; },
+  name: 'rmEmbed', level: 'inline',
+  start(src) { const m = new RegExp(EMBED_RE.source).exec(src); return m ? m.index : undefined; },
   tokenizer(src) {
-    const m = /^[ \t]*(!\[\[[^\]\n]*\]\])[ \t]*(\^[\w-]+)?[ \t]*(?:\n+|$)/.exec(src);
-    if (!m) return undefined;
-    const lm = new RegExp('^' + LINK_RE.source).exec(m[1]);
-    if (!lm) return undefined;
-    return { type: 'nbEmbed', raw: m[0], link: parseLinkToken(lm), id: m[2] ? m[2].slice(1) : null };
-  },
-  renderer(tok) { return embedHtml(tok.link, tok.id); },
-};
-
-function embedHtml(link, id) {
-  const idHtml = id ? `<span class="nb-id" data-block-id="${esc(id)}">^${esc(id)}</span>` : '';
-  const ref = ctx.index ? ctx.index.resolveRef({ target: link.target, heading: link.heading, block: link.block }, ctx.pageId) : null;
-  if (!ref) {
-    return `<div class="nb-embed is-missing">${linkHtml(link)} <span class="nb-embed-note">— nothing to embed</span>${idHtml}</div>\n`;
-  }
-  const key = `${ref.page.id}:${ref.from}:${ref.to}`;
-  if (ctx.depth >= 3 || ctx.embedStack.includes(key)) {
-    return `<div class="nb-embed is-cycle">${linkHtml(link)} <span class="nb-embed-note">— embeds itself</span>${idHtml}</div>\n`;
-  }
-  const text = ref.page.text.slice(ref.from, ref.to);
-  const inner = withContext({ pageId: ref.page.id, depth: ctx.depth + 1, embedStack: [...ctx.embedStack, key] }, () => md.parse(text));
-  const crumb = [ref.page.title, ref.heading ? ref.heading.text : null, ref.block?.id ? '^' + ref.block.id : null].filter(Boolean).join(' › ');
-  return `<div class="nb-embed" data-page="${esc(ref.page.id)}" data-from="${ref.from}" data-to="${ref.to}">`
-    + `<div class="nb-embed-head"><span class="nb-embed-crumb">${esc(crumb)}</span>`
-    + `<button type="button" class="nb-embed-go" data-act="go" title="Open the source">↗</button></div>`
-    + `<div class="nb-embed-body">${inner}</div>${idHtml}</div>\n`;
-}
-
-const tagExt = {
-  name: 'nbTag', level: 'inline',
-  start(src) {
-    const re = new RegExp(TAG_RE.source, 'u');
-    const m = re.exec(src); return m ? m.index + m[1].length : undefined;
-  },
-  tokenizer(src) {
-    const m = /^#([\p{L}_][\p{L}\p{N}_/-]*)/u.exec(src);
-    if (!m) return undefined;
-    const tag = m[1].replace(/\/+$/, '');
-    return { type: 'nbTag', raw: '#' + tag, tag };
-  },
-  renderer(tok) { return `<a class="nb-tag" href="#" data-tag="${esc(tok.tag)}">#${esc(tok.tag)}</a>`; },
-};
-
-const dateExt = {
-  name: 'nbDate', level: 'inline',
-  start(src) { const re = new RegExp(DATE_RE.source); const m = re.exec(src); return m ? m.index + m[1].length : undefined; },
-  tokenizer(src) {
-    const m = /^@(today|tomorrow|yesterday|\d{4}-\d{2}-\d{2})\b/.exec(src);
-    if (!m) return undefined;
-    return { type: 'nbDate', raw: m[0], value: m[1] };
+    const m = new RegExp('^' + EMBED_RE.source).exec(src);
+    return m ? { type: 'rmEmbed', raw: m[0], uid: m[1] } : undefined;
   },
   renderer(tok) {
-    const iso = resolveDateMention(tok.value, ctx.now ?? new Date());
-    const label = /^\d/.test(tok.value) ? formatDate(iso) : `${formatDate(iso)} <small>(${tok.value})</small>`;
-    return `<time class="nb-date" datetime="${esc(iso)}">${label}</time>`;
+    const hit = ctx.index?.block(tok.uid) ?? null;
+    if (!hit) return `<span class="rm-bref is-missing" title="No block ^${esc(tok.uid)} in the workspace">{{embed: ((${esc(tok.uid)}))}}</span>`;
+    const key = `${hit.page.id}:${hit.block.from}`;
+    if (ctx.depth >= 3 || ctx.embedStack.includes(key)) return `<span class="rm-bref is-missing">(embeds itself)</span>`;
+    const inner = withContext({ pageId: hit.page.id, depth: ctx.depth + 1, embedStack: [...ctx.embedStack, key], editable: false }, () => renderBlock(hit.block));
+    return `<div class="rm-embed" data-page="${esc(hit.page.id)}" data-uid="${esc(tok.uid)}" data-from="${hit.block.from}" data-to="${hit.block.to}">`
+      + `<div class="rm-embed-src"><a class="rm-ref" href="#" data-page="${esc(hit.page.id)}" data-target="${esc(hit.page.title)}">${esc(hit.page.title)}</a></div>`
+      + `<ul class="rm-list">${inner}</ul></div>`;
   },
 };
 
-const blockIdExt = {
-  name: 'nbBlockId', level: 'inline',
-  start(src) { const m = /(^|\s)\^[A-Za-z0-9][\w-]*[ \t]*(\n|$)/.exec(src); return m ? m.index + m[1].length : undefined; },
+const blockRefExt = {
+  name: 'rmBlockRef', level: 'inline',
+  start(src) { const m = new RegExp(BLOCK_REF_RE.source).exec(src); return m ? m.index : undefined; },
   tokenizer(src) {
-    const m = /^\^([A-Za-z0-9][\w-]*)[ \t]*(?=\n|$)/.exec(src);
-    if (!m) return undefined;
-    return { type: 'nbBlockId', raw: m[0], id: m[1] };
+    const m = new RegExp('^' + BLOCK_REF_RE.source).exec(src);
+    return m ? { type: 'rmBlockRef', raw: m[0], uid: m[1] } : undefined;
   },
-  renderer(tok) { return `<span class="nb-id" data-block-id="${esc(tok.id)}" title="Block id — ![[Page#^${esc(tok.id)}]] embeds this block">^${esc(tok.id)}</span>`; },
+  renderer(tok) {
+    const hit = ctx.index?.block(tok.uid) ?? null;
+    if (!hit) return `<span class="rm-bref is-missing" title="No block ^${esc(tok.uid)} in the workspace">((${esc(tok.uid)}))</span>`;
+    const key = `${hit.page.id}:${hit.block.from}`;
+    const inner = ctx.depth >= 3 || ctx.embedStack.includes(key)
+      ? esc(plainText(hit.block.content))
+      : withContext({ pageId: hit.page.id, depth: ctx.depth + 1, embedStack: [...ctx.embedStack, key] }, () => contentHtml(hit.block));
+    return `<span class="rm-bref" data-uid="${esc(tok.uid)}" data-page="${esc(hit.page.id)}" data-from="${hit.block.from}" data-to="${hit.block.to}" title="${esc(hit.page.title)} — click to open the block">${inner}</span>`;
+  },
 };
-
-/** `Oct 24, 2026` from an ISO date (falls back to the raw string). */
-export function formatDate(iso) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!m) return esc(iso);
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${months[Number(m[2]) - 1] ?? m[2]} ${Number(m[3])}, ${m[1]}`;
-}
-
-/** Blockquotes starting with `[!type] Title` are callouts; `[!toggle]` folds. */
-function blockquoteRenderer(quote) {
-  const m = /^<p>\[!([\w-]+)\]([^<\n]*)(<br>\s*|\n|<\/p>\s*)/.exec(quote);
-  if (!m) return `<blockquote>\n${quote}</blockquote>\n`;
-  const type = m[1].toLowerCase();
-  const title = m[2].trim();
-  let rest = quote.slice(m[0].length);
-  if (!m[3].startsWith('</p>')) rest = '<p>' + rest;      // the title was the paragraph's first line
-  if (type === 'toggle' || type === 'toggle-open' || type === 'details' || type === 'fold') {
-    const open = type === 'toggle-open' ? ' open' : '';
-    return `<details class="nb-toggle"${open}><summary>${title || 'Toggle'}</summary><div class="nb-toggle-body">${rest}</div></details>\n`;
-  }
-  const glyph = CALLOUT_GLYPHS[type] ?? '✎';
-  return `<div class="nb-callout nb-callout-${esc(type)}"><div class="nb-callout-head"><span class="nb-callout-icon">${glyph}</span>`
-    + `<span class="nb-callout-title">${title || type[0].toUpperCase() + type.slice(1)}</span></div>`
-    + (rest.trim() ? `<div class="nb-callout-body">${rest}</div>` : '') + `</div>\n`;
-}
-
-function checkboxRenderer(checked) {
-  return `<button type="button" class="nb-check${checked ? ' is-checked' : ''}" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" data-checked="${checked ? 1 : 0}"></button> `;
-}
-
-function headingRenderer(text, level, raw) {
-  const plain = String(raw ?? text).replace(BLOCK_ID_RE, '').replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{N}\s-]/gu, '').trim().toLowerCase().replace(/\s+/g, '-');
-  return `<h${level} id="${esc(plain)}">${text}</h${level}>\n`;
-}
 
 export const md = new Marked({ gfm: true, breaks: true });
-md.use({
-  extensions: [embedExt, wikilinkExt, tagExt, dateExt, blockIdExt],
-  renderer: { blockquote: blockquoteRenderer, checkbox: checkboxRenderer, heading: headingRenderer },
-});
+md.use({ extensions: [embedExt, blockRefExt, pageRefExt] });
 
 // ---------------------------------------------------------------------------
-// The page
+// Blocks
 // ---------------------------------------------------------------------------
+
+/** The inline HTML of a block's content (task macro and heading marks stripped). */
+export function contentHtml(b) {
+  let text = b.content;
+  if (b.code) return md.parse(text);
+  if (b.task) text = text.slice(b.taskLen ?? 0);
+  if (b.heading) text = text.replace(/^#{1,3}\s+/, '');
+  if (!text.trim()) return '';
+  // A fenced code block inside a bullet (continuation lines)
+  if (/^```/.test(text)) return md.parse(text);
+  return md.parseInline(text);
+}
+
+/** One `<li class="rm-block">` with its children. */
+export function renderBlock(b) {
+  const key = blockKey(b);
+  const folded = !!ctx.collapsed?.has(key);
+  const kids = b.children.length;
+  const cls = ['rm-block', kids ? 'has-children' : '', folded ? 'is-collapsed' : '', b.bare ? 'is-bare' : '', b.code ? 'is-code' : ''].filter(Boolean).join(' ');
+  const refs = b.id && ctx.index ? ctx.index.refCount(b.id) : 0;
+  const check = b.task ? `<button type="button" class="rm-check${b.task === 'x' ? ' is-checked' : ''}" role="checkbox" aria-checked="${b.task === 'x'}" data-checked="${b.task === 'x' ? 1 : 0}"></button>` : '';
+  const content = contentHtml(b);
+  const hcls = b.heading ? ` rm-h${b.heading}` : '';
+  return `<li class="${cls}" data-line="${b.line}" data-key="${esc(key)}"${b.id ? ` data-uid="${esc(b.id)}"` : ''} data-doc-from="${b.from}" data-doc-to="${b.to}" data-text-from="${b.textFrom}" data-text-to="${b.textTo}">`
+    + `<div class="rm-row">`
+    + (kids ? `<button type="button" class="rm-toggle" aria-label="${folded ? 'Expand' : 'Collapse'}" title="${folded ? 'Expand' : 'Collapse'}"></button>` : '')
+    + `<button type="button" class="rm-bullet" title="${ctx.editable ? 'Zoom in' : 'Open here'}" aria-label="Zoom into this block"><span class="rm-dot"></span></button>`
+    + `<div class="rm-content${hcls}${b.task === 'x' ? ' is-done' : ''}">${check}${content || '<span class="rm-empty"></span>'}</div>`
+    + (refs ? `<span class="rm-refcount" title="${refs} ${refs === 1 ? 'reference' : 'references'} to this block">${refs}</span>` : '')
+    + `</div>`
+    + (kids ? `<ul class="rm-children rm-list">${b.children.map(renderBlock).join('')}</ul>` : '')
+    + `</li>`;
+}
+
+/** A list of sibling blocks. */
+export function renderList(blocks) {
+  return `<ul class="rm-list">${blocks.map(renderBlock).join('')}</ul>`;
+}
 
 /**
- * Render a note's BODY block by block.
- * @param {string} text        the whole document
- * @param {object} opts
- * @param {import('./index.js').Index|null} opts.index
- * @param {string|null} opts.pageId   this note's id in the index
- * @param {number} opts.bodyFrom      where the body starts (after the front matter)
- * @param {Date} [opts.now]
- * @returns {{ html: string, blocks: Array<{ from, to, type }> }}
+ * The open page's outline: the whole page, or — zoomed — one block as the
+ * root with its ancestors as breadcrumbs.
+ * @param {object} page   an index page ({ note, title, id })
+ * @param {object} opts   { index, collapsed, zoom: Block|null, editable }
  */
-export function renderNote(text, { index = null, pageId = null, bodyFrom = 0, now = null } = {}) {
-  const body = String(text ?? '').slice(bodyFrom);
-  return withContext({ index, pageId, depth: 0, now, embedStack: [] }, () => {
-    const tokens = md.lexer(body);
-    const links = tokens.links;
-    let pos = bodyFrom;
-    const blocks = [];
-    let html = '';
-    for (const tok of tokens) {
-      const raw = tok.raw ?? '';
-      const from = pos;
-      pos += raw.length;
-      if (tok.type === 'space' || !raw.trim()) continue;
-      const to = from + raw.replace(/\s+$/, '').length;
-      const one = [tok]; one.links = links;
-      const inner = md.parser(one);
-      blocks.push({ from, to, type: tok.type });
-      html += `<div class="nb nb-${esc(tok.type)}" data-doc-from="${from}" data-doc-to="${to}">${inner}</div>\n`;
+export function renderOutline(page, { index = null, collapsed = null, zoom = null, editable = true } = {}) {
+  return withContext({ index, pageId: page.id, depth: 0, embedStack: [], collapsed, editable }, () => {
+    if (zoom) {
+      const crumbs = [{ label: page.title, line: -1 }, ...ancestors(zoom).map(a => ({ label: plainText(a.content) || '…', line: a.line }))];
+      const crumbHtml = `<nav class="rm-crumbs">${crumbs.map(c => `<a class="rm-crumb" href="#" data-line="${c.line}">${esc(c.label)}</a>`).join('<span class="rm-crumb-sep">›</span>')}</nav>`;
+      const zoomKey = blockKey(zoom);
+      const wasFolded = collapsed?.has(zoomKey);
+      if (wasFolded) collapsed.delete(zoomKey);       // the zoomed block always shows its children
+      const html = `<ul class="rm-list is-zoom-root">${renderBlock(zoom)}</ul>`;
+      if (wasFolded) collapsed.add(zoomKey);
+      return crumbHtml + html;
     }
-    return { html, blocks };
+    if (!page.note.roots.length) return `<ul class="rm-list"><li class="rm-block is-placeholder" data-line="-1"><div class="rm-row"><button type="button" class="rm-bullet"><span class="rm-dot"></span></button><div class="rm-content"><span class="rm-empty"></span></div></div></li></ul>`;
+    return renderList(page.note.roots);
   });
 }
 
-/** Inline Markdown (a property value, a title) in a page's context. */
-export function renderInline(text, { index = null, pageId = null, now = null } = {}) {
-  return withContext({ index, pageId, depth: 0, now, embedStack: [] }, () => md.parseInline(String(text ?? '')));
-}
-
-/** A fragment of another page (a backlink's block) in THAT page's context. */
-export function renderFragment(text, { index = null, pageId = null, now = null } = {}) {
-  return withContext({ index, pageId, depth: 1, now, embedStack: [] }, () => md.parse(String(text ?? '')));
-}
-
-/**
- * The properties table (front matter keys other than title/aliases): tags
- * become chips, dates `<time>`, everything else inline Markdown.
- */
-export function renderProperties(note, opts = {}) {
+/** The properties table (front matter other than title/aliases). */
+export function renderProperties(note, { index = null, pageId = null } = {}) {
   const rows = [];
   for (const [k, v] of note.properties) {
     if (v == null || v === '' || typeof v === 'object') continue;
-    let val;
-    if (k === 'tags') {
-      val = String(v).replace(/^\[|\]$/g, '').split(',').map(s => s.trim().replace(/^#/, '')).filter(Boolean)
-        .map(t => `<a class="nb-tag" href="#" data-tag="${esc(t)}">#${esc(t)}</a>`).join(' ');
-    } else if (/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim())) {
-      val = `<time class="nb-date" datetime="${esc(String(v).trim())}">${formatDate(String(v).trim())}</time>`;
-    } else {
-      val = renderInline(String(v), opts);
-    }
+    const val = k === 'tags'
+      ? listValue(v).map(t => withContext({ index, pageId }, () => refHtml(t.replace(/^#/, ''), '#' + esc(t.replace(/^#/, '')), { tag: true }))).join(' ')
+      : withContext({ index, pageId }, () => md.parseInline(String(v)));
     rows.push(`<tr><th>${esc(k)}</th><td>${val}</td></tr>`);
   }
-  if (!rows.length) return '';
-  return `<table class="nb-props"><tbody>${rows.join('')}</tbody></table>`;
+  return rows.length ? `<table class="rm-props"><tbody>${rows.join('')}</tbody></table>` : '';
+}
+
+/** Breadcrumbs for a referenced block: `Page › parent › …` (plain text). */
+function crumbsHtml(page, crumbs) {
+  const parts = [`<a class="rm-ref-page" href="#" data-page="${esc(page.id)}">${esc(page.title)}</a>`];
+  for (const a of crumbs) parts.push(`<span class="rm-ref-crumb">${esc(plainText(a.content).slice(0, 60) || '…')}</span>`);
+  return `<div class="rm-ref-crumbs">${parts.join('<span class="rm-crumb-sep">›</span>')}</div>`;
 }
 
 /**
- * "Linked references" + "Unlinked mentions" for a page.
- * @returns {string} HTML ('' when there are none)
+ * LINKED REFERENCES + UNLINKED REFERENCES for a page.
  */
-export function renderBacklinks(index, pageId, { now = null } = {}) {
+export function renderReferences(index, pageId) {
   if (!index) return '';
+  const page = index.page(pageId);
   const back = index.backlinks(pageId);
   const mentions = index.unlinkedMentions(pageId);
-  if (!back.length && !mentions.length) {
-    return `<section class="nb-backlinks is-empty"><h2 class="nb-backlinks-h">No linked references</h2>`
-      + `<p class="nb-backlinks-note">Other notes that write <code>[[${esc(index.page(pageId)?.title ?? '')}]]</code> show up here.</p></section>`;
-  }
-  let html = '<section class="nb-backlinks">';
-  if (back.length) {
-    html += `<h2 class="nb-backlinks-h">${back.length} linked ${back.length === 1 ? 'reference' : 'references'}</h2>`;
-    let lastPage = null;
-    for (const b of back) {
-      if (b.page.id !== lastPage) {
-        if (lastPage) html += '</div>';
-        html += `<div class="nb-ref-group"><a class="nb-ref-page" href="#" data-page="${esc(b.page.id)}"><span class="nb-link-mark">⊛</span>${esc(b.page.title)}</a>`;
-        lastPage = b.page.id;
-      }
-      const frag = renderFragment(b.block.text, { index, pageId: b.page.id, now });
-      html += `<div class="nb-ref" data-page="${esc(b.page.id)}" data-from="${b.from}" data-to="${b.to}" role="link" tabindex="0">${frag}</div>`;
+  let html = `<section class="rm-refs${back.length ? '' : ' is-empty'}">`;
+  html += `<h2 class="rm-refs-h">${back.length} Linked ${back.length === 1 ? 'Reference' : 'References'}</h2>`;
+  if (!back.length) html += `<p class="rm-refs-note">Blocks in other pages that write <code>[[${esc(page?.title ?? '')}]]</code>, <code>#${esc(page?.title ?? '')}</code> or reference one of this page's blocks show up here.</p>`;
+  let lastPage = null;
+  for (const b of back) {
+    if (b.page.id !== lastPage) {
+      if (lastPage) html += '</div>';
+      html += `<div class="rm-ref-group">`;
+      lastPage = b.page.id;
     }
-    if (lastPage) html += '</div>';
+    const inner = withContext({ index, pageId: b.page.id, depth: 1, embedStack: [], collapsed: null, editable: false }, () => renderBlock(b.block));
+    html += `<div class="rm-ref-item" data-page="${esc(b.page.id)}" data-from="${b.block.from}" data-to="${b.block.to}">${crumbsHtml(b.page, b.crumbs)}<ul class="rm-list">${inner}</ul></div>`;
   }
+  if (lastPage) html += '</div>';
   if (mentions.length) {
-    html += `<details class="nb-unlinked"><summary>${mentions.length} unlinked ${mentions.length === 1 ? 'mention' : 'mentions'}</summary>`;
+    html += `<details class="rm-unlinked"><summary>${mentions.length} Unlinked ${mentions.length === 1 ? 'Reference' : 'References'}</summary>`;
     for (const m of mentions) {
       let s = '', p = 0;
+      const text = m.block.content;
       for (const r of m.matches) {
-        s += esc(m.block.text.slice(p, r.from - m.block.from)) + `<mark class="nb-mention">${esc(m.block.text.slice(r.from - m.block.from, r.to - m.block.from))}</mark>`;
-        p = r.to - m.block.from;
+        s += esc(text.slice(p, r.from - m.block.textFrom)) + `<mark class="rm-mention">${esc(text.slice(r.from - m.block.textFrom, r.to - m.block.textFrom))}</mark>`;
+        p = r.to - m.block.textFrom;
       }
-      s += esc(m.block.text.slice(p));
-      html += `<div class="nb-ref nb-ref-mention" data-page="${esc(m.page.id)}" data-from="${m.block.from}" data-to="${m.block.to}" role="link" tabindex="0">`
-        + `<a class="nb-ref-page" href="#" data-page="${esc(m.page.id)}">${esc(m.page.title)}</a>`
-        + `<pre class="nb-ref-text">${s}</pre>`
-        + `<button type="button" class="nb-ref-link" data-act="link-mention" data-page="${esc(m.page.id)}" data-from="${m.matches[0].from}" data-to="${m.matches[0].to}" title="Turn the mention into a link">Link</button></div>`;
+      s += esc(text.slice(p));
+      html += `<div class="rm-ref-item rm-ref-mention" data-page="${esc(m.page.id)}" data-from="${m.block.from}" data-to="${m.block.to}">${crumbsHtml(m.page, m.crumbs)}`
+        + `<div class="rm-ref-text">${s}</div>`
+        + `<button type="button" class="rm-link-btn" data-act="link-mention" data-page="${esc(m.page.id)}" data-from="${m.matches[0].from}" data-to="${m.matches[0].to}" title="Turn the mention into a reference">Link</button></div>`;
     }
     html += '</details>';
   }
   return html + '</section>';
 }
 
-/** The text of a `- [ ]` / `- [x]` toggle: the checkbox at or after `pos` in `text`, flipped. */
-export function toggleTaskAt(text, from, to, nth = 0) {
-  const slice = text.slice(from, to);
-  const re = /^(\s*(?:[-*+]|\d+[.)])\s+)\[( |x|X)\]/gm;
-  let m, i = 0;
-  while ((m = re.exec(slice))) {
-    if (i++ === nth) {
-      const at = from + m.index + m[1].length + 1;
-      return { from: at, to: at + 1, insert: m[2] === ' ' ? 'x' : ' ' };
-    }
-  }
-  return null;
+/** The text of a block's task flipped: a change over the block's content start. */
+export function toggleTask(block) {
+  const m = TASK_RE.exec(block.content);
+  const macro = m && (m[1] || m[2]);
+  const done = block.task === 'x';
+  const insert = macro ? (done ? '{{[[TODO]]}} ' : '{{[[DONE]]}} ') : (done ? '[ ] ' : '[x] ');
+  return { from: block.textFrom, to: block.textFrom + (m ? m[0].length : 0), insert };
 }
 
-/** Where to append `^id` to the block at `pos`: the end of its last line. */
-export function blockIdEdit(text, pos, id) {
-  const blocks = splitBlocks(text);
-  const b = blocks.find(x => pos >= x.from && pos <= x.to);
-  if (!b) return null;
-  if (b.id) return { from: b.to, to: b.to, insert: '', id: b.id };
-  if (b.type === 'code') return null;
-  return { from: b.to, to: b.to, insert: ' ^' + id, id };
-}
-
-/** The CSS a standalone HTML export carries (the preview's look, light). */
+/** The CSS a standalone HTML export carries. */
 export const NOTES_EXPORT_CSS = `
-body { font: 16px/1.6 -apple-system, system-ui, sans-serif; color: #1a1a1a; background: #fff; max-width: 760px; margin: 40px auto; padding: 0 20px; }
-h1.nb-title { font-size: 2em; margin: 0 0 .4em; }
-.nb-props { border-collapse: collapse; margin: 0 0 1.5em; font-size: .92em; }
-.nb-props th { text-align: left; color: #707070; font-weight: 500; padding: 3px 18px 3px 0; vertical-align: top; }
-.nb-props td { padding: 3px 0; }
-.nb { position: relative; }
-.nb-link, .nb-tag { color: #1a8cf5; text-decoration: none; }
-.nb-link { border-bottom: 1px solid rgba(26,140,245,.35); }
-.nb-link.is-missing { color: #8a8a8a; border-bottom-style: dashed; }
-.nb-link-mark { font-family: ui-monospace, monospace; font-size: .85em; margin-right: .25em; opacity: .7; }
-.nb-tag { background: rgba(26,140,245,.1); border-radius: 4px; padding: 0 .35em; }
-.nb-date { background: rgba(0,0,0,.05); border-radius: 4px; padding: 0 .35em; }
-.nb-id { float: right; font-family: ui-monospace, monospace; font-size: .75em; color: #a0a0a0; }
-.nb-embed { border-left: 3px solid rgba(26,140,245,.4); background: rgba(0,0,0,.025); padding: 8px 12px; margin: .6em 0; border-radius: 4px; }
-.nb-embed-head { font-size: .8em; color: #707070; display: flex; justify-content: space-between; }
-.nb-embed-go { border: 0; background: none; cursor: pointer; color: inherit; }
-.nb-callout { border-radius: 6px; padding: 10px 14px; margin: .8em 0; background: rgba(26,140,245,.08); border: 1px solid rgba(26,140,245,.2); }
-.nb-callout-head { font-weight: 600; display: flex; gap: .5em; align-items: baseline; }
-.nb-callout-warning, .nb-callout-caution, .nb-callout-important { background: rgba(229,160,40,.1); border-color: rgba(229,160,40,.35); }
-.nb-callout-danger, .nb-callout-error, .nb-callout-bug { background: rgba(230,90,100,.1); border-color: rgba(230,90,100,.35); }
-.nb-callout-success, .nb-callout-done, .nb-callout-check, .nb-callout-tip { background: rgba(80,180,110,.1); border-color: rgba(80,180,110,.35); }
-.nb-callout-body > :first-child { margin-top: .4em; } .nb-callout-body > :last-child { margin-bottom: 0; }
-details.nb-toggle { margin: .6em 0; } details.nb-toggle summary { cursor: pointer; font-weight: 500; }
-.nb-check { width: 15px; height: 15px; border: 1.5px solid #8a8a8a; border-radius: 3px; background: #fff; vertical-align: -2px; margin-right: 4px; padding: 0; }
-.nb-check.is-checked { background: #1a8cf5; border-color: #1a8cf5; }
-.nb-check.is-checked::after { content: '✓'; color: #fff; font-size: 11px; line-height: 12px; display: block; text-align: center; }
-.nb-backlinks { margin-top: 3em; padding-top: 1em; border-top: 1px solid #e4e4e4; }
-.nb-backlinks-h { font-size: .9em; color: #707070; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-.nb-ref-page { display: block; font-weight: 600; margin: .8em 0 .2em; color: inherit; text-decoration: none; }
-.nb-ref { padding: 6px 10px; border-left: 2px solid #e4e4e4; margin: 2px 0; font-size: .95em; }
-.nb-ref > :first-child { margin-top: 0; } .nb-ref > :last-child { margin-bottom: 0; }
-.nb-ref-text { white-space: pre-wrap; font: inherit; margin: 0; }
-.nb-ref-link { display: none; }
+body { font: 16px/1.55 -apple-system, system-ui, sans-serif; color: #1a1a1a; background: #fff; max-width: 760px; margin: 40px auto; padding: 0 20px; }
+h1.rm-title { font-size: 2em; margin: 0 0 .5em; }
+.rm-props { border-collapse: collapse; margin: 0 0 1.5em; font-size: .92em; }
+.rm-props th { text-align: left; color: #707070; font-weight: 500; padding: 3px 18px 3px 0; vertical-align: top; }
+ul.rm-list { list-style: none; margin: 0; padding: 0; }
+ul.rm-children { margin-left: 11px; padding-left: 18px; border-left: 1px solid #e6e6e6; }
+.rm-row { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; }
+.rm-toggle { display: none; }
+.rm-bullet { flex: 0 0 auto; width: 18px; height: 24px; border: 0; background: none; padding: 0; display: flex; align-items: center; justify-content: center; }
+.rm-dot { width: 6px; height: 6px; border-radius: 50%; background: #9a9a9a; display: block; }
+.rm-content { flex: 1; min-width: 0; }
+.rm-h1 { font-size: 1.5em; font-weight: 700; } .rm-h2 { font-size: 1.25em; font-weight: 700; } .rm-h3 { font-size: 1.1em; font-weight: 600; }
+.rm-ref { color: #1a8cf5; text-decoration: none; } .rm-ref.is-tag { background: rgba(26,140,245,.1); border-radius: 4px; padding: 0 .3em; }
+.rm-ref.is-missing { color: #8a8a8a; }
+.rm-bref { border-bottom: 1px solid rgba(26,140,245,.4); } .rm-bref.is-missing { color: #8a8a8a; font-family: ui-monospace, monospace; font-size: .85em; }
+.rm-embed { border-left: 3px solid rgba(26,140,245,.4); background: rgba(0,0,0,.03); padding: 6px 10px; margin: 4px 0; border-radius: 4px; }
+.rm-embed-src { font-size: .78em; color: #707070; }
+.rm-check { width: 15px; height: 15px; border: 1.5px solid #8a8a8a; border-radius: 3px; background: #fff; vertical-align: -2px; margin-right: 6px; padding: 0; }
+.rm-check.is-checked { background: #1a8cf5; border-color: #1a8cf5; } .rm-content.is-done { color: #8a8a8a; text-decoration: line-through; }
+.rm-refcount { font-size: .75em; color: #1a8cf5; background: rgba(26,140,245,.12); border-radius: 10px; padding: 0 6px; margin-left: 4px; }
+.rm-refs { margin-top: 3em; padding-top: 1em; border-top: 1px solid #e4e4e4; }
+.rm-refs-h { font-size: .85em; color: #707070; font-weight: 600; margin: 0 0 .8em; }
+.rm-ref-item { margin: .6em 0 1em; }
+.rm-ref-crumbs { font-size: .8em; color: #707070; margin-bottom: 2px; } .rm-ref-page { color: inherit; font-weight: 600; text-decoration: none; }
+.rm-crumb-sep { margin: 0 .4em; color: #b0b0b0; }
+.rm-ref-text { white-space: pre-wrap; }
+.rm-link-btn { display: none; }
 pre, code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; }
 pre { background: rgba(0,0,0,.05); padding: 10px 12px; border-radius: 6px; overflow: auto; }
-blockquote { margin: .8em 0; padding: 0 1em; border-left: 3px solid #d0d0d0; color: #505050; }
-table { border-collapse: collapse; } td, th { border: 1px solid #ddd; padding: 4px 10px; }
 img { max-width: 100%; }
 `;
 
 /** A standalone HTML document for the export. */
-export function noteDocument({ title, propsHtml = '', bodyHtml, backlinksHtml = '' }) {
+export function noteDocument({ title, propsHtml = '', bodyHtml, refsHtml = '' }) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title><style>${NOTES_EXPORT_CSS}</style></head>
-<body><article class="uf-notes"><h1 class="nb-title">${esc(title)}</h1>${propsHtml}${bodyHtml}${backlinksHtml}</article></body></html>`;
+<body><article class="rm-page"><h1 class="rm-title">${esc(title)}</h1>${propsHtml}${bodyHtml}${refsHtml}</article></body></html>`;
 }

@@ -1,11 +1,11 @@
 /**
  * {notes} — the GRAPH VIEW: the workspace drawn as nodes and links on a canvas
  * in the render pane.  Pages are dots sized by how connected they are, the
- * open page is the accent dot, tags are hollow violet dots, unresolved links
- * hollow dashed ones.  Hover a node to light up its neighbourhood, click to
- * open the page (a tag → search it; a missing page → create it), drag a node
- * to pull the picture around, wheel / pinch to zoom, drag the background to
- * pan, ⛶ to fit.  "Local" shows the open page's neighbourhood (two hops);
+ * open page is the accent dot, pages referenced but not created yet hollow
+ * dashed ones.  Hover a node to light up its neighbourhood, click to
+ * open the page (a page nobody created yet → create it), drag a node to pull
+ * the picture around, wheel / pinch to zoom, drag the background to pan, ⛶ to
+ * fit.  A tag IS a page, so there are no tag nodes: `#work` is the page `work`.  "Local" shows the open page's neighbourhood (two hops);
  * "All" the whole workspace.  The layout (core/notes/graph.js) is a force
  * simulation animated here; positions are remembered across re-renders so a
  * keystroke never reshuffles the picture.  Colours come from the app's CSS
@@ -15,7 +15,6 @@
 import { ForceSim, nodeRadius } from '../core/notes/graph.js';
 
 const PREF_MODE = 'uf_notes_graph_mode';
-const PREF_TAGS = 'uf_notes_graph_tags';
 
 // Remembered node positions (by node id) — module-level so they outlive a
 // re-render (the preview rebuilds the pane) and a page switch.
@@ -35,7 +34,6 @@ export class NotesGraph {
     this.host = host;
     this.h = h;
     this.mode = _pref(PREF_MODE, 'local');
-    this.tags = _pref(PREF_TAGS, '1') !== '0';
     this.k = 1; this.tx = 0; this.ty = 0;        // view transform (sim → css px)
     this.hover = null;
     this.sim = null;
@@ -55,13 +53,12 @@ export class NotesGraph {
           <button type="button" data-mode="local" title="The open page and its neighbours (two hops)">Local</button>
           <button type="button" data-mode="all" title="Every page in the workspace">All</button>
         </div>
-        <button type="button" class="nbg-tags" data-act="tags" title="Show tags as nodes">#</button>
         <span class="nbg-sp"></span>
         <button type="button" data-act="out" title="Zoom out">−</button>
         <button type="button" data-act="fit" title="Fit">⛶</button>
         <button type="button" data-act="in" title="Zoom in">+</button>
       </div>
-      <div class="nbg-legend"><span class="nbg-lg nbg-lg-cur"></span>this page <span class="nbg-lg nbg-lg-page"></span>page <span class="nbg-lg nbg-lg-tag"></span>tag <span class="nbg-lg nbg-lg-missing"></span>not created yet</div>
+      <div class="nbg-legend"><span class="nbg-lg nbg-lg-cur"></span>this page <span class="nbg-lg nbg-lg-page"></span>page <span class="nbg-lg nbg-lg-missing"></span>referenced, not created yet</div>
       <div class="nbg-empty" hidden></div>`;
     this.canvas = el.querySelector('canvas');
     this.ctx2d = this.canvas.getContext('2d');
@@ -69,7 +66,6 @@ export class NotesGraph {
       const b = e.target.closest('button'); if (!b) return;
       e.stopPropagation();
       if (b.dataset.mode) { this.mode = b.dataset.mode; _setPref(PREF_MODE, this.mode); this._fitPending = true; this.update(); }
-      else if (b.dataset.act === 'tags') { this.tags = !this.tags; _setPref(PREF_TAGS, this.tags ? '1' : '0'); this._fitPending = true; this.update(); }
       else if (b.dataset.act === 'fit') this.fit();
       else if (b.dataset.act === 'in') this.zoomBy(1.3);
       else if (b.dataset.act === 'out') this.zoomBy(1 / 1.3);
@@ -102,11 +98,10 @@ export class NotesGraph {
     const current = this.h.currentId();
     const empty = this.host.querySelector('.nbg-empty');
     this.host.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('is-on', b.dataset.mode === this.mode));
-    this.host.querySelector('.nbg-tags')?.classList.toggle('is-on', this.tags);
     if (!index) { this.sim = null; empty.hidden = false; empty.textContent = 'No workspace to draw.'; this.draw(); return; }
     const graph = this.mode === 'local' && current
-      ? index.graph({ center: current, depth: 2, tags: this.tags, missing: true })
-      : index.graph({ tags: this.tags, missing: true });
+      ? index.graph({ center: current, depth: 2, missing: true })
+      : index.graph({ missing: true });
     this.current = current;
     const W = 800, H = 600;
     this.sim = new ForceSim(graph, { width: W, height: H, positions: _positions, center: current });
@@ -302,7 +297,6 @@ export class NotesGraph {
 
   _activate(node) {
     if (node.kind === 'page') this.h.onOpen?.(node.id);
-    else if (node.kind === 'tag') this.h.onTag?.(node.label.replace(/^#/, ''));
     else if (node.kind === 'missing') this.h.onCreate?.(node.label);
   }
 }

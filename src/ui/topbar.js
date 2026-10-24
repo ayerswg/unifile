@@ -1482,73 +1482,58 @@ h1 { color: crimson; }   /* this slide only */
     docsLabel: '{notes} on unifile.app',
     sections: [
       {
-        group: 'Connecting notes',
-        title: 'Links',
-        content: `<pre><code>See [[Meeting Notes]] and [[Research#Findings]].
-A nickname: [[Project Alpha|the project]]
-One block of another note: [[Research#^key]]
-This page's own heading: [[#Timeline]]</code></pre>
-<p class="help-note">A note is a Markdown document; every note of this app on the device is the <strong>workspace</strong>. <code>[[Title]]</code> links another note by its title, one of its <code>aliases:</code> or its file name — case does not matter. Click a link in the page to open it; <kbd>${formatShortcut('Mod')}</kbd>-click it in the text. A link to a page that does not exist yet is shown dashed: clicking it <strong>creates the page</strong>, named after the title. Type <code>[[</code> to pick from every page (and <code>#</code> after the title for its headings, <code>#^</code> for its blocks); <code>@</code> also offers the pages and inserts the link.</p>`
+        group: 'The outline',
+        title: 'Blocks',
+        content: `<pre><code>- # Goals
+  - Ship the thing with [[Meeting Notes]] #work
+    - a sub-point ^k3j9x2
+  - {{[[TODO]]}} write the spec
+- Timeline
+  - The key result is ((k3j9x2)) — a block reference
+  - {{embed: ((k3j9x2))}}</code></pre>
+<p class="help-note">A page is an <strong>outline</strong>: every line is a block (a bullet), two spaces of indentation nest a block under the one above. The text pane and the rendered page are the same outline — <strong>the rendered page is the outliner</strong>: click a block's text to edit it there, <kbd>Enter</kbd> makes the next block (a first child when the block has children), <kbd>Tab</kbd> / <kbd>Shift-Tab</kbd> nest and un-nest it, <kbd>Backspace</kbd> on an empty block removes it, <kbd>↑</kbd> <kbd>↓</kbd> move between blocks, <kbd>Esc</kbd> leaves. Click the <strong>dot</strong> to zoom into a block (the breadcrumbs lead back), the caret before it to fold its children, the box to tick a task. <code>- # Heading</code> shows a block as a heading. A line that is not a bullet is a block too; a line indented under a bullet continues it.</p>`
       },
       {
-        group: 'Connecting notes',
-        title: 'Blocks & Embeds',
-        content: `<pre><code>The key result: 42. ^key
-
-![[Research#^key]]          the block, rendered here (a line of its own)
-![[Research#Findings]]      a whole section
-![[Research]]               the whole page</code></pre>
-<p class="help-note">Every paragraph, heading, list item, quote, table or code block is a <strong>block</strong>. A trailing <code>^id</code> (letters, digits, <code>-</code>, <code>_</code>) names it; <strong>⋯ → Copy block reference</strong> adds one to the block at the cursor and copies <code>![[Page#^id]]</code>, and clicking the small <code>^id</code> in the page copies it too. An embed shows the source in place with a crumb (<em>Research › ^key</em>) and ↗ to go there; it follows edits to the source. Embeds nest three deep and never loop.</p>`
+        group: 'The outline',
+        title: 'References',
+        content: `<pre><code>[[Meeting Notes]]      a page — by title, an alias or its file name
+#work  #[[two words]]  the same thing: a tag IS a page reference
+[the notes]([[Meeting Notes]])   a reference shown as other text
+((k3j9x2))             a block anywhere in the workspace, shown in place
+{{embed: ((k3j9x2))}}  the block with its children
+^k3j9x2                the block's id (the last thing on its line)</code></pre>
+<p class="help-note">The <strong>workspace</strong> is every note of this app on the device. A reference to a page nobody made yet is created the moment you click it, named after the title. Typing <code>[[</code>, <code>#</code> or <code>((</code> while editing a block opens a picker — pages, or blocks matched by their text; picking a block gives it an id when it has none. <strong>⋯ → Copy block reference</strong> does the same for the block at the cursor. The small count beside a block says how many places reference it; <kbd>${formatShortcut('Mod')}</kbd>-click a reference in the text pane to follow it.</p>`
       },
       {
-        group: 'Connecting notes',
-        title: 'Backlinks & Mentions',
-        content: `<p class="help-note">Every page ends with its <strong>linked references</strong>: each block of another note that links here, rendered, grouped by note — click one to open that note on that block. Below them, <strong>unlinked mentions</strong>: blocks that write this page's title (or an alias) without a link; the <strong>Link</strong> button on a mention turns it into <code>[[Title]]</code> in that note. Renaming a page does not rewrite other notes' links — add the old title under <code>aliases:</code> instead.</p>`
+        group: 'The outline',
+        title: 'Linked References',
+        content: `<p class="help-note">Every page ends with its <strong>Linked References</strong>: each block in another note that references this page (by name, by tag, or through one of its blocks), with its breadcrumb and its children — click one to go there. Below them, <strong>Unlinked References</strong>: blocks that write the title without a reference; <strong>Link</strong> turns one into <code>[[Title]]</code> in that note. Renaming a page does not rewrite other notes' references — add the old name under <code>aliases:</code> in the front matter.</p>`
       },
       {
-        group: 'Connecting notes',
-        title: 'Tags & Dates',
+        group: 'The outline',
+        title: 'Daily Notes & Properties',
         content: `<pre><code>---
-title: Project Alpha
 tags: work, planning
+aliases: Alpha
 status: active
-due: 2026-11-01
-aliases: Alpha, The Project
----
-Inline too: #work #area/sub   and dates: @today @2026-11-01</code></pre>
-<p class="help-note">The front matter is the page's <strong>properties</strong>, shown as a table under the title: <code>tags</code> become chips, an ISO date a date chip, anything else (owner, status, due…) a row. <code>#tag</code> in the text tags the page too (not at a heading's <code>#</code> — a heading has a space after it); <code>#area/sub</code> nests, and searching <code>#area</code> finds both. Clicking a tag searches it. <code>@today</code> / <code>@2026-11-01</code> render as dates.</p>`
-      },
-      {
-        group: 'Writing',
-        title: 'Blocks & Callouts',
-        content: `<pre><code>/            at a line start: the block menu (headings, to-do, toggle, callout, table…)
-- [ ] a task     - [x] done        click the box in the page to toggle it
-> [!note] Title
-> A callout. Types: note info tip warning danger question success quote example todo
-> [!toggle] Summary
-> Folded until opened (toggle-open starts open)</code></pre>
-<p class="help-note">Plain GitHub Markdown underneath (marked): headings, lists, task lists, tables, fences, images, footnote-free. A single newline is a line break (Notion-style). <kbd>Tab</kbd> indents a list item, <kbd>Shift-Tab</kbd> outdents (the phone bubble has both). <code>&lt;!-- … --&gt;</code> comments out lines (<kbd>${formatShortcut('Mod-/')}</kbd>).</p>`
+---</code></pre>
+<p class="help-note"><strong>Today</strong> in the page bar (${formatShortcut('Mod-Shift-d')}) opens today's daily note — a page named like <code>October 24th, 2026</code>, created on first use; <code>/today</code>, <code>/tomorrow</code> and <code>/yesterday</code> in the text insert a reference to that day's page. The leading front matter holds the page's <strong>properties</strong>, shown as a table under the title: <code>tags</code> are page references, <code>aliases</code> other names the page answers to, anything else (status, owner…) a row.</p>`
       },
       {
         group: 'Finding things',
-        title: 'Search',
-        content: `<pre><code>${formatShortcut('Mod-k')}        search the workspace (also the ⌕ in the page bar, the phone bubble)
-alpha review        pages holding BOTH words (title matches rank first)
+        title: 'Find or Create Page',
+        content: `<pre><code>${formatShortcut('Mod-k')}   open the search (also ${formatShortcut('Mod-u')}, the ⌕ Find button, the phone bubble)
+alpha review        pages whose title holds the words, then blocks holding BOTH
 "key result"        the exact phrase
-#work               pages tagged work (or work/…)
+#work               pages referencing work (or work/…)
 title:notes         the word must be in the title
 mtng                a few letters of a title in order also find it</code></pre>
-<p class="help-note">Results group by page: the title with the matched letters marked, then up to four <strong>hits</strong> — the line around each match with every term highlighted and the heading it sits under. <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>↵</kbd> opens (a hit lands the editor on that text), <kbd>Esc</kbd> closes. After opening a hit the terms stay <strong>highlighted in the text and in the page</strong> until <kbd>Esc</kbd> or the ⌕ chip's ×. An empty query lists the recent pages; a query no title matches offers <em>Create page</em>. ⋯ → <strong>Link to page…</strong> (${formatShortcut('Mod-Alt-l')}) runs the same search and inserts <code>[[Title]]</code> at the cursor.</p>`
+<p class="help-note">Pages come first with their matched letters marked, then the <strong>blocks</strong> holding the terms — each with its page and breadcrumb, every term highlighted. <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>↵</kbd> opens (a block lands the text pane on it), <kbd>Esc</kbd> closes. After opening a result the terms stay <strong>highlighted in the text and in the page</strong> until <kbd>Esc</kbd> or the ⌕ chip's ×. A title no page carries ends the list with <em>Create page</em>; an empty query lists the recent pages. ⋯ → <strong>Reference a page…</strong> (${formatShortcut('Mod-Alt-l')}) runs the same search and inserts <code>[[Title]]</code> at the cursor.</p>`
       },
       {
         group: 'Finding things',
-        title: 'Graph',
-        content: `<p class="help-note"><strong>Page | Graph</strong> in the bar (${formatShortcut('Mod-Shift-g')}, ⋯ → Graph / page view, the phone bubble's ⊛) draws the workspace: pages as dots sized by their links, the open page in the accent colour, tags as hollow violet dots, pages that do not exist yet dashed. <em>Local</em> shows this page and everything within two hops; <em>All</em> the whole workspace; <code>#</code> toggles the tag nodes. Hover to light up a neighbourhood, click a page to open it (a tag searches it, a missing page is created), drag a node, wheel / pinch to zoom, drag the background to pan, ⛶ fits. The picture keeps its positions while you type.</p>`
-      },
-      {
-        group: 'Finding things',
-        title: 'Navigation',
-        content: `<p class="help-note">Following links builds a history: <strong>‹ ›</strong> in the page bar (<kbd>Alt-←</kbd> / <kbd>Alt-→</kbd>) step back and forward, like a browser. The ‹ circle / sidebar lists every note with its own search (names and text). <strong>Export</strong>: Markdown (the text), HTML (one standalone page, links as text) and PDF.</p>`
+        title: 'Sidebar & Graph',
+        content: `<p class="help-note"><strong>Shift-click</strong> a page or block reference to open it in the <strong>right sidebar</strong> (desktop) — read it beside the page you are writing; × closes a pane. <strong>Page | Graph</strong> in the bar (${formatShortcut('Mod-Shift-g')}) draws the workspace: pages as dots sized by their references, the open page in the accent colour, pages referenced but not created yet dashed. <em>Local</em> shows this page and everything within two hops, <em>All</em> the whole workspace. Hover to light up a neighbourhood, click a page to open it, drag a node, wheel / pinch to zoom, drag the background to pan, ⛶ fits. Following references builds a history: <strong>‹ ›</strong> in the bar (<kbd>Alt-←</kbd> / <kbd>Alt-→</kbd>) step back and forward.</p>`
       }
     ]
   },

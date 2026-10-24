@@ -1,24 +1,23 @@
 /**
- * {notes} — QUICK FIND (pure, `test/notes.test.mjs`).
+ * {notes} — FIND OR CREATE PAGE (pure, `test/notes.test.mjs`).
  *
- * Notion's search, in the app's terms: one query over every page of the
- * workspace, results grouped by page — the title with its matched letters
- * marked, then the contextual hits (the line around each match, every term
- * highlighted, the heading it sits under) — ranked by where the match is:
- * a title beats a heading beats the body; recency breaks ties.
+ * Roam's search box in the app's terms: one query over the workspace; the
+ * PAGES whose title matches come first (matched letters marked), then the
+ * BLOCKS whose text holds the terms, each with its page and breadcrumb and
+ * every term highlighted.  A title no page carries offers "Create page".
  *
- *   words        all must match (AND), anywhere in the page, case-insensitive
+ *   words        all must match (AND), case-insensitive
  *   "a phrase"   matched literally
- *   #tag         the page carries the tag (inline or in `tags:`)
- *   title:word   the word must match the title
+ *   #tag         pages referencing that page (tags are pages)
+ *   title:word   the word must be in the title
  *
  * `highlightRanges(text, terms)` gives the editor / page their marks after a
- * hit is opened — the "contextually highlighted" part.
+ * hit is opened.
  */
 
 import { escapeRe } from './index.js';
+import { plainText, ancestors } from './parse.js';
 
-/** Break a query into words, quoted phrases, tags and title: filters. */
 export function parseQuery(q) {
   const terms = [], phrases = [], tags = [], title = [];
   const re = /"([^"]*)"|#([\p{L}\p{N}_/-]+)|title:(\S+)|(\S+)/gu;
@@ -31,7 +30,7 @@ export function parseQuery(q) {
   return { terms, phrases, tags, title, all: [...terms, ...phrases, ...title] };
 }
 
-/** Case-insensitive subsequence match (`nts` in `notes`): the matched indexes, or null. */
+/** Case-insensitive subsequence match (`mtng` in `Meeting`): the matched indexes, or null. */
 export function fuzzyMatch(needle, hay) {
   const n = needle.toLowerCase(), h = hay.toLowerCase();
   if (!n) return null;
@@ -41,7 +40,7 @@ export function fuzzyMatch(needle, hay) {
   return j === n.length ? idx : null;
 }
 
-/** All `[from, to)` ranges of every term in `text` (case-insensitive), merged + sorted. */
+/** All `[from, to)` ranges of every term in `text`, merged + sorted. */
 export function highlightRanges(text, terms) {
   const t = String(text ?? '');
   const lower = t.toLowerCase();
@@ -66,112 +65,70 @@ export function mergeRanges(ranges) {
   return out;
 }
 
-/** The line around offset `at`, trimmed to `ctx` chars a side; marks in snippet coordinates. */
-export function snippetAround(text, at, len, terms, ctx = 48) {
-  const ls = text.lastIndexOf('\n', at - 1) + 1;
-  let le = text.indexOf('\n', at); if (le < 0) le = text.length;
-  let s = Math.max(ls, at - ctx), e = Math.min(le, at + len + ctx);
-  // widen to word boundaries
-  while (s > ls && /\S/.test(text[s - 1]) && at - s < ctx + 12) s--;
-  while (e < le && /\S/.test(text[e]) && e - (at + len) < ctx + 12) e++;
-  const pre = s > ls ? '…' : '', post = e < le ? '…' : '';
+/** A block's text trimmed around its first match: `{ snippet, marks }`. */
+export function snippetFor(text, terms, ctx = 70) {
+  const marks = highlightRanges(text, terms);
+  if (!marks.length || text.length <= ctx * 2) return { snippet: text, marks };
+  const first = marks[0][0];
+  let s = Math.max(0, first - ctx);
+  while (s > 0 && /\S/.test(text[s - 1]) && first - s < ctx + 12) s--;
+  let e = Math.min(text.length, first + ctx * 2);
+  while (e < text.length && /\S/.test(text[e]) && e - first < ctx * 2 + 12) e++;
+  const pre = s > 0 ? '…' : '', post = e < text.length ? '…' : '';
   const body = text.slice(s, e);
-  const marks = highlightRanges(body, terms).map(([a, b]) => [a + pre.length, b + pre.length]);
-  return { snippet: pre + body + post, marks, lineFrom: ls };
+  return { snippet: pre + body + post, marks: highlightRanges(body, terms).map(([a, b]) => [a + pre.length, b + pre.length]) };
 }
 
 /**
  * Search the index.
- *
- * @param {import('./index.js').Index} index
- * @param {string} query
- * @param {{ limit?: number, maxHits?: number, now?: number }} [opts]
- * @returns {Array<{ page, score, titleMarks: Array<[number, number]>, hits: Array<{ from, to, snippet, marks, heading, kind }>, reason }>}
+ * @returns {{ pages: Array<{ page, score, titleMarks, reason }>, blocks: Array<{ page, block, crumbs, snippet, marks, score }> }}
  */
-export function searchIndex(index, query, { limit = 30, maxHits = 4, now = Date.now() } = {}) {
+export function searchIndex(index, query, { pageLimit = 12, blockLimit = 40, now = Date.now() } = {}) {
   const q = parseQuery(query);
-  const pages = index.list();
+  const all = index.list();
   if (!q.all.length && !q.tags.length) {
-    // Empty: recent pages
-    return pages.slice(0, limit).map(page => ({ page, score: 0, titleMarks: [], hits: [], reason: 'recent' }));
+    return { pages: all.slice(0, pageLimit).map(page => ({ page, score: 0, titleMarks: [], reason: 'recent' })), blocks: [] };
   }
-  const results = [];
-  for (const page of pages) {
-    if (q.tags.length) {
-      const have = new Set(page.note.tags.map(t => t.tag.toLowerCase()));
-      const ok = q.tags.every(t => [...have].some(h => h === t || h.startsWith(t + '/')));
-      if (!ok) continue;
-    }
-    const title = page.title;
-    const titleLower = title.toLowerCase();
-    const text = page.text;
-    const lower = text.toLowerCase();
-    let score = 0;
-    let titleMarks = [];
-    let fail = false;
-    const fuzzyOnly = q.all.length === 1 && !q.phrases.length && !q.title.length;
+  const tagOk = (page) => {
+    if (!q.tags.length) return true;
+    const have = new Set(page.note.refs.pages.map(r => r.target.toLowerCase()));
+    return q.tags.every(t => [...have].some(h => h === t || h.startsWith(t + '/')));
+  };
+  const recency = (page) => Math.max(0, 10 - Math.max(0, (now - (page.updatedAt || 0)) / 86400000) * 1.5);
+  const fuzzyOnly = q.all.length === 1 && !q.phrases.length && !q.title.length;
 
-    for (const term of q.title) {
-      if (!titleLower.includes(term)) { fail = true; break; }
+  const pages = [];
+  const blocks = [];
+  for (const page of all) {
+    if (!tagOk(page)) continue;
+    const titleLower = page.title.toLowerCase();
+    // Pages: every term (and title: filter) in the title, or a fuzzy single term.
+    let pScore = 0, pFail = false, fuzzy = [];
+    for (const term of [...q.all]) {
+      if (titleLower.includes(term)) pScore += titleLower === term ? 100 : titleLower.startsWith(term) ? 60 : 40;
+      else if (fuzzyOnly) { const fz = fuzzyMatch(term, page.title); if (fz) { fuzzy = fz; pScore += 12; } else pFail = true; }
+      else pFail = true;
     }
-    if (fail) continue;
-
-    for (const term of q.all) {
-      const inTitle = titleLower.includes(term);
-      const inText = lower.includes(term);
-      if (!inTitle && !inText) {
-        const fz = fuzzyOnly ? fuzzyMatch(term, title) : null;
-        if (!fz) { fail = true; break; }
-        score += 12;
-        titleMarks.push(...fz.map(i => [i, i + 1]));
-        continue;
-      }
-      if (inTitle) {
-        score += titleLower === term ? 100 : titleLower.startsWith(term) ? 60 : 40;
-      }
-      if (inText) score += 4;
+    if (!pFail && (q.all.length || q.tags.length)) {
+      const titleMarks = mergeRanges([...fuzzy.map(i => [i, i + 1]), ...highlightRanges(page.title, q.all)]);
+      pages.push({ page, score: pScore + q.tags.length * 30 + recency(page), titleMarks, reason: q.all.length ? 'title' : 'tag' });
     }
-    if (fail) continue;
-    for (const t of q.tags) score += 30;
-    titleMarks = mergeRanges([...titleMarks, ...highlightRanges(title, q.all)]);
-
-    // Hits: one per line, best lines first (headings before body), AND-terms
-    // scored by how many terms the line holds.
-    const hits = [];
-    const seenLines = new Set();
-    const headingFor = (pos) => {
-      let h = null;
-      for (const x of page.note.headings) { if (x.from <= pos) h = x; else break; }
-      return h ? h.text : null;
-    };
-    const inHeading = (pos) => page.note.headings.some(h => pos >= h.from && pos <= h.to);
-    for (const term of q.all) {
-      let i = lower.indexOf(term);
-      while (i >= 0) {
-        const ls = lower.lastIndexOf('\n', i - 1) + 1;
-        if (!seenLines.has(ls)) {
-          seenLines.add(ls);
-          let le = lower.indexOf('\n', i); if (le < 0) le = lower.length;
-          const line = lower.slice(ls, le);
-          const termsHere = q.all.filter(t => line.includes(t)).length;
-          const isHeading = inHeading(i);
-          const { snippet, marks } = snippetAround(text, i, term.length, q.all);
-          hits.push({ from: i, to: i + term.length, snippet, marks, heading: isHeading ? null : headingFor(i),
-                      kind: isHeading ? 'heading' : i < page.note.bodyFrom ? 'property' : 'body',
-                      weight: termsHere * 10 + (isHeading ? 15 : 0) });
-          score += isHeading ? 15 : 3;
-        }
-        i = lower.indexOf(term, i + 1);
-      }
+    // Blocks: every term in the block's text (title: filter already applied via tagOk/title check).
+    if (q.title.length && !q.title.every(t => titleLower.includes(t))) continue;
+    const terms = [...q.terms, ...q.phrases];
+    if (!terms.length) continue;
+    for (const b of page.note.blocks) {
+      const text = plainText(b.content);
+      const lower = text.toLowerCase();
+      if (!terms.every(t => lower.includes(t))) continue;
+      const { snippet, marks } = snippetFor(text, terms);
+      const score = terms.length * 10 + (b.heading ? 8 : 0) + (b.depth === 0 ? 2 : 0) + recency(page) / 2;
+      blocks.push({ page, block: b, crumbs: ancestors(b), snippet, marks, score });
     }
-    hits.sort((a, b) => (b.weight - a.weight) || (a.from - b.from));
-    // Recency: up to 10 points for pages edited in the last week.
-    const ageDays = Math.max(0, (now - (page.updatedAt || 0)) / 86400000);
-    score += Math.max(0, 10 - ageDays * 1.5);
-    results.push({ page, score, titleMarks, hits: hits.slice(0, maxHits), totalHits: hits.length,
-                   reason: titleMarks.length ? 'title' : hits.length ? 'text' : 'tag' });
   }
-  return results.sort((a, b) => (b.score - a.score) || (b.totalHits - a.totalHits) || (b.page.updatedAt - a.page.updatedAt)).slice(0, limit);
+  pages.sort((a, b) => (b.score - a.score) || (b.page.updatedAt - a.page.updatedAt));
+  blocks.sort((a, b) => (b.score - a.score) || (b.page.updatedAt - a.page.updatedAt) || (a.block.from - b.block.from));
+  return { pages: pages.slice(0, pageLimit), blocks: blocks.slice(0, blockLimit) };
 }
 
 /** Wrap the marked ranges of `text` with `open`/`close`, escaping with `esc`. */

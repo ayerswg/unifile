@@ -1,71 +1,69 @@
 /**
  * {notes} — THE WORKSPACE INDEX (pure, `test/notes.test.mjs`).
  *
- * Every note in the library, parsed once, cross-referenced: which page a
- * `[[link]]` points at, who links here (backlinks), who MENTIONS this page's
- * title without linking it (unlinked mentions), the tags, and the graph.
+ * Every note in the library parsed into its outline and cross-referenced the
+ * Roam way: which page a `[[reference]]` / `#tag` names, which block a
+ * `((uid))` points at (uids are global to the workspace), who references a
+ * page (LINKED REFERENCES — the referencing BLOCKS, with their breadcrumbs
+ * and children), who writes the title without a reference (UNLINKED
+ * REFERENCES), and the graph.
  *
  * Input: the library's records flattened to `{ id, title, apiName, text,
- * updatedAt }` (the DSL does that from `state.library.list()`, with the open
- * document's live text swapped in).  A quine has one note; everything still
- * works, links to other pages are simply unresolved.
+ * updatedAt }` (`note` = a parse the caller cached).  A quine has one note;
+ * references to other pages stay unresolved.
  */
 
-import { parseNote, normKey, slugify, sectionRange, blockAt } from './parse.js';
+import { parseNote, normKey, ancestors } from './parse.js';
 
-/**
- * @param {Array<{ id: string, title?: string, apiName?: string, text: string, updatedAt?: number }>} docs
- * @returns {Index}
- */
 export function buildIndex(docs) {
   const pages = new Map();
   const byKey = new Map();          // normalised title / alias / name → page id
   const register = (key, id) => { const k = normKey(key); if (k && !byKey.has(k)) byKey.set(k, id); };
 
   for (const d of docs) {
-    // `d.note` = a parse the caller cached for an unchanged document.
     const note = d.note ?? parseNote(d.text ?? '', { title: d.title });
-    const page = {
-      id: d.id,
-      title: note.title || d.title || d.apiName || 'Untitled',
-      apiName: d.apiName ?? null,
-      updatedAt: d.updatedAt ?? 0,
-      text: d.text ?? '',
-      note,
-    };
-    pages.set(d.id, page);
+    pages.set(d.id, {
+      id: d.id, title: note.title || d.title || d.apiName || 'Untitled', apiName: d.apiName ?? null,
+      updatedAt: d.updatedAt ?? 0, text: d.text ?? '', note,
+    });
   }
   // Titles first (an alias never shadows a real title), then names, then aliases.
   for (const p of pages.values()) register(p.title, p.id);
   for (const p of pages.values()) if (p.apiName) register(p.apiName, p.id);
   for (const p of pages.values()) for (const a of p.note.aliases) register(a, p.id);
 
-  // Resolve every link once.
-  const inbound = new Map();        // page id → [{ from: pageId, link }]
-  const tags = new Map();           // tag (lower) → [{ page, from, to, tag }]
+  // Global block ids (first definition wins).
+  const blocks = new Map();         // uid → { page, block }
   for (const p of pages.values()) {
-    for (const link of p.note.links) {
-      link.pageId = link.target ? (byKey.get(normKey(link.target)) ?? null) : p.id;   // `[[#Heading]]` = this page
-      if (link.pageId) (inbound.get(link.pageId) ?? inbound.set(link.pageId, []).get(link.pageId)).push({ from: p.id, link });
-    }
-    for (const t of p.note.tags) {
-      const k = t.tag.toLowerCase();
-      (tags.get(k) ?? tags.set(k, []).get(k)).push({ page: p.id, from: t.from, to: t.to, tag: t.tag, property: !!t.property });
-    }
+    for (const [uid, b] of Object.entries(p.note.blockIds)) if (!blocks.has(uid)) blocks.set(uid, { page: p, block: b });
   }
 
-  return new Index({ pages, byKey, inbound, tags });
+  // Resolve every reference once.
+  const inbound = new Map();        // page id → [{ from: pageId, ref }]
+  const blockInbound = new Map();   // uid → [{ from: pageId, ref }]
+  for (const p of pages.values()) {
+    for (const ref of p.note.refs.pages) {
+      ref.pageId = byKey.get(normKey(ref.target)) ?? null;
+      if (ref.pageId) (inbound.get(ref.pageId) ?? inbound.set(ref.pageId, []).get(ref.pageId)).push({ from: p.id, ref });
+    }
+    for (const ref of [...p.note.refs.blockRefs, ...p.note.refs.embeds]) {
+      const hit = blocks.get(ref.uid) ?? null;
+      ref.pageId = hit?.page.id ?? null;
+      if (hit) {
+        (blockInbound.get(ref.uid) ?? blockInbound.set(ref.uid, []).get(ref.uid)).push({ from: p.id, ref });
+        (inbound.get(hit.page.id) ?? inbound.set(hit.page.id, []).get(hit.page.id)).push({ from: p.id, ref, viaBlock: ref.uid });
+      }
+    }
+  }
+  return new Index({ pages, byKey, blocks, inbound, blockInbound });
 }
 
 export class Index {
-  constructor({ pages, byKey, inbound, tags }) {
-    this.pages = pages;
-    this.byKey = byKey;
-    this.inbound = inbound;
-    this.tags = tags;
+  constructor({ pages, byKey, blocks, inbound, blockInbound }) {
+    this.pages = pages; this.byKey = byKey; this.blocks = blocks; this.inbound = inbound; this.blockInbound = blockInbound;
   }
 
-  /** The page a link target names (title / alias / name), or null. */
+  /** The page a reference names (title / alias / name / tag), or null. */
   resolve(target) {
     const id = this.byKey.get(normKey(target));
     return id ? this.pages.get(id) : null;
@@ -73,161 +71,113 @@ export class Index {
 
   page(id) { return this.pages.get(id) ?? null; }
 
+  /** `{ page, block }` for a uid, or null. */
+  block(uid) { return this.blocks.get(uid) ?? null; }
+
   /** Pages newest first. */
   list() {
     return [...this.pages.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   }
 
-  /**
-   * Resolve a full reference `{ target, heading, block }` to a text range in
-   * the target page: the block, the heading's section, or the whole body.
-   * @returns {{ page, from, to, kind: 'block'|'section'|'page', block?, heading? } | null}
-   */
-  resolveRef(ref, fromPageId = null) {
-    const page = ref.target ? this.resolve(ref.target) : (fromPageId ? this.page(fromPageId) : null);
-    if (!page) return null;
-    const note = page.note;
-    if (ref.block) {
-      const bi = note.blockIds[ref.block];
-      if (bi === undefined) return null;
-      const b = note.blocks[bi];
-      return { page, from: b.from, to: b.to, kind: 'block', block: b };
-    }
-    if (ref.heading) {
-      const s = sectionRange(note, ref.heading);
-      if (!s) return null;
-      return { page, from: s.from, to: s.to, kind: 'section', heading: s.heading };
-    }
-    const first = note.blocks[0], last = note.blocks[note.blocks.length - 1];
-    return { page, from: first?.from ?? note.bodyFrom, to: last?.to ?? page.text.length, kind: 'page' };
-  }
+  /** How many blocks reference a uid (Roam's count beside a referenced block). */
+  refCount(uid) { return (this.blockInbound.get(uid) ?? []).length; }
 
   /**
-   * Who links to `pageId`: one entry per referencing BLOCK, with the block's
-   * text (the context Notion shows under "Linked references").
-   * @returns {Array<{ page, block, links: Array<link>, from, to }>}
+   * LINKED REFERENCES: every block in OTHER pages that references `pageId`
+   * (a `[[ref]]`, a `#tag` or a `((uid))` into it), one entry per block,
+   * grouped by page, newest page first.
+   * @returns {Array<{ page, block, crumbs: Block[], refs }>}
    */
   backlinks(pageId) {
+    const seen = new Map();
     const out = [];
-    const byBlock = new Map();
-    for (const { from, link } of this.inbound.get(pageId) ?? []) {
-      if (from === pageId) continue;
-      const src = this.pages.get(from);
-      const bi = blockAt(src.note.blocks, link.from);
-      const key = `${from}:${bi}`;
-      if (!byBlock.has(key)) {
-        const b = bi >= 0 ? src.note.blocks[bi] : { from: link.from, to: link.to, text: link.text, type: 'paragraph' };
-        const entry = { page: src, block: b, links: [], from: b.from, to: b.to };
-        byBlock.set(key, entry);
-        out.push(entry);
+    for (const { from, ref } of this.inbound.get(pageId) ?? []) {
+      if (from === pageId || !ref.block) continue;
+      const key = `${from}:${ref.block.from}`;
+      let e = seen.get(key);
+      if (!e) {
+        const page = this.pages.get(from);
+        e = { page, block: ref.block, crumbs: ancestors(ref.block), refs: [] };
+        seen.set(key, e); out.push(e);
       }
-      byBlock.get(key).links.push(link);
+      e.refs.push(ref);
     }
-    return out.sort((a, b) => (b.page.updatedAt - a.page.updatedAt) || (a.from - b.from));
+    return out.sort((a, b) => (b.page.updatedAt - a.page.updatedAt) || (a.block.from - b.block.from));
   }
 
   /**
-   * Blocks in OTHER pages whose text contains this page's title (or an alias)
-   * as plain words — not inside a link to it.  Obsidian's "unlinked mentions".
+   * UNLINKED REFERENCES: blocks in other pages whose text holds this page's
+   * title (or an alias) as plain words outside a reference.
    * @returns {Array<{ page, block, matches: Array<{ from, to }> }>}
    */
   unlinkedMentions(pageId) {
     const me = this.pages.get(pageId);
     if (!me) return [];
-    const names = [me.title, ...me.note.aliases].map(s => s.trim()).filter(s => s.length >= 2);
+    const names = [me.title, ...me.note.aliases].map(s => s.trim()).filter(s => s.length >= 2)
+      .sort((a, b) => b.length - a.length);
     if (!names.length) return [];
     const res = names.map(n => new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRe(n)})(?![\\p{L}\\p{N}])`, 'giu'));
     const out = [];
     for (const p of this.pages.values()) {
       if (p.id === pageId) continue;
-      const linkRanges = p.note.links.map(l => [l.from, l.to]);
-      const inLink = (pos) => linkRanges.some(([a, b]) => pos >= a && pos < b);
+      const spans = p.note.refs.pages.map(l => [l.from, l.to]);
+      const inRef = (pos) => spans.some(([a, b]) => pos >= a && pos < b);
       for (const b of p.note.blocks) {
-        if (b.type === 'code') continue;
+        if (b.code) continue;
         const matches = [];
         for (const re of res) {
           re.lastIndex = 0;
-          for (let m; (m = re.exec(b.text));) {
-            const s = b.from + m.index + m[1].length;
-            if (inLink(s)) continue;
+          for (let m; (m = re.exec(b.content));) {
+            const s = b.textFrom + m.index + m[1].length;
+            if (inRef(s)) continue;
             matches.push({ from: s, to: s + m[2].length });
           }
         }
-        // An alias inside the title ("Alpha" in "Project Alpha") matches twice: keep the longest at each spot.
         const kept = [];
         for (const r of matches.sort((x, y) => x.from - y.from || (y.to - y.from) - (x.to - x.from))) {
           if (!kept.length || r.from >= kept[kept.length - 1].to) kept.push(r);
         }
-        if (kept.length) out.push({ page: p, block: b, matches: kept });
+        if (kept.length) out.push({ page: p, block: b, crumbs: ancestors(b), matches: kept });
       }
     }
     return out;
   }
 
-  /** The page's outgoing links, resolved: `[{ link, page|null }]`. */
-  outlinks(pageId) {
-    const p = this.pages.get(pageId);
-    if (!p) return [];
-    return p.note.links.map(link => ({ link, page: link.pageId ? this.pages.get(link.pageId) : null }));
-  }
-
-  /** Every distinct tag with its page count, most used first. */
-  tagList() {
-    return [...this.tags.entries()]
-      .map(([k, uses]) => ({ tag: uses[0].tag, key: k, pages: new Set(uses.map(u => u.page)).size, uses: uses.length }))
-      .sort((a, b) => (b.pages - a.pages) || (b.uses - a.uses) || a.key.localeCompare(b.key));
-  }
-
-  /** Page ids carrying a tag (case-insensitive; `area` also matches `area/sub`). */
-  pagesWithTag(tag) {
-    const want = String(tag).toLowerCase().replace(/^#/, '');
-    const ids = new Set();
-    for (const [k, uses] of this.tags) {
-      if (k === want || k.startsWith(want + '/')) for (const u of uses) ids.add(u.page);
+  /** Every distinct page reference target with its use count — the `#`/`[[` completion. */
+  targetList() {
+    const m = new Map();
+    for (const p of this.pages.values()) for (const r of p.note.refs.pages) {
+      const k = normKey(r.target);
+      const e = m.get(k) ?? m.set(k, { target: r.target, key: k, uses: 0, pageId: r.pageId }).get(k);
+      e.uses++;
     }
-    return [...ids];
+    return [...m.values()].sort((a, b) => (b.uses - a.uses) || a.key.localeCompare(b.key));
   }
 
   /**
-   * The GRAPH: pages as nodes, links as edges.  Options: `tags` adds a node
-   * per tag (connected to the pages that carry it), `missing` adds a node per
-   * unresolved link target (Obsidian's hollow nodes), `center` + `depth`
-   * limit the graph to that page's neighbourhood.
-   * @returns {{ nodes: Array<{ id, label, kind: 'page'|'tag'|'missing', degree, pageId? }>, edges: Array<{ source, target, kind }> }}
+   * The GRAPH: pages as nodes, references as edges (a block reference counts
+   * for its page).  A tag is a page.  `missing` adds hollow nodes for targets
+   * no page answers to; `center` + `depth` limit to a neighbourhood.
    */
-  graph({ tags = true, missing = true, center = null, depth = Infinity } = {}) {
+  graph({ missing = true, center = null, depth = Infinity } = {}) {
     const nodes = new Map();
     const edges = [];
     const edgeKeys = new Set();
-    const addNode = (id, label, kind, extra = {}) => {
-      if (!nodes.has(id)) nodes.set(id, { id, label, kind, degree: 0, ...extra });
-      return nodes.get(id);
-    };
-    const addEdge = (a, b, kind) => {
+    const addNode = (id, label, kind, extra = {}) => { if (!nodes.has(id)) nodes.set(id, { id, label, kind, degree: 0, ...extra }); return nodes.get(id); };
+    const addEdge = (a, b) => {
       if (a === b) return;
       const key = a < b ? `${a}|${b}` : `${b}|${a}`;
       if (edgeKeys.has(key)) return;
-      edgeKeys.add(key);
-      edges.push({ source: a, target: b, kind });
+      edgeKeys.add(key); edges.push({ source: a, target: b, kind: 'link' });
       nodes.get(a).degree++; nodes.get(b).degree++;
     };
     for (const p of this.pages.values()) addNode(p.id, p.title, 'page', { pageId: p.id, updatedAt: p.updatedAt });
     for (const p of this.pages.values()) {
-      for (const link of p.note.links) {
-        if (link.pageId) addEdge(p.id, link.pageId, 'link');
-        else if (missing && link.target) {
-          const id = 'missing:' + normKey(link.target);
-          addNode(id, link.target, 'missing');
-          addEdge(p.id, id, 'link');
-        }
+      for (const ref of p.note.refs.pages) {
+        if (ref.pageId) addEdge(p.id, ref.pageId);
+        else if (missing && ref.target) { const id = 'missing:' + normKey(ref.target); addNode(id, ref.target, 'missing'); addEdge(p.id, id); }
       }
-    }
-    if (tags) {
-      for (const [k, uses] of this.tags) {
-        const id = 'tag:' + k;
-        addNode(id, '#' + uses[0].tag, 'tag');
-        for (const u of uses) addEdge(u.page, id, 'tag');
-      }
+      for (const ref of [...p.note.refs.blockRefs, ...p.note.refs.embeds]) if (ref.pageId) addEdge(p.id, ref.pageId);
     }
     let nodeList = [...nodes.values()], edgeList = edges;
     if (center && nodes.has(center) && Number.isFinite(depth)) {
@@ -243,7 +193,6 @@ export class Index {
       }
       nodeList = nodeList.filter(n => keep.has(n.id));
       edgeList = edges.filter(e => keep.has(e.source) && keep.has(e.target));
-      // degrees within the local graph
       for (const n of nodeList) n.degree = 0;
       for (const e of edgeList) { nodes.get(e.source).degree++; nodes.get(e.target).degree++; }
     }
@@ -255,4 +204,4 @@ export function escapeRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export { normKey, slugify };
+export { normKey };

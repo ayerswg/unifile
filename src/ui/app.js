@@ -175,7 +175,7 @@ export class App {
     // palette and graph): open a library record, optionally on a text range,
     // and create a document by TITLE without the name prompt.
     state.on('open-record',      ({ id, hit, pane }) => this._openRecordFrom(id, hit, pane));
-    state.on('create-document',  ({ title, content }) => this._createDocument({ title, content }));
+    state.on('create-document',  ({ title, content, pane }) => this._createDocument({ title, content, pane }));
     state.on('restore-version',  (hash) => this._restoreVersion(hash));
     state.on('open-library',     () => this._showLibrary(true));
     state.on('close-library',    () => this._showLibrary(false));
@@ -663,7 +663,7 @@ export class App {
    * after it (`suggestApiName`, suffixed until free) — no prompt, so clicking
    * a `[[Missing Page]]` link creates the page in one tap.
    */
-  async _createDocument({ title, content = '' } = {}) {
+  async _createDocument({ title, content = '', pane = null } = {}) {
     if (!state.library) return;
     const t = String(title ?? '').trim();
     if (!t) return;
@@ -678,7 +678,8 @@ export class App {
     await this._persistNow();
     const rec = await state.library.create(data);
     await this._openRecord(rec.id);
-    if (!_isMobile()) this._components.editor?.focus?.();
+    if (pane && _isMobile()) state.emit('mobile-goto-pane', pane);
+    else if (!_isMobile()) this._components.editor?.focus?.();
   }
 
   async _removeRecord(id) {

@@ -1323,110 +1323,120 @@ sparse and large): it is a per-sheet YAML front matter + one LINE PER CELL OR RA
 - **Not done / ideas**: no column windowing, no date arithmetic across time zones (everything is UTC
   serials), no chart styling beyond the house palette, no .xlsx images, no pivot tables.
 
-## {notes} (`src/dsl/notes.js` + `src/core/notes/` + `src/ui/notes-search.js` + `src/ui/notes-graph.js`, 2026-10)
+## {notes} (`src/dsl/notes.js` + `src/core/notes/` + `src/ui/notes-search.js` + `src/ui/notes-graph.js`, 2026-10, reworked as ROAM the same month)
 
-A dedicated **connected block notes** app (abbrev `nts`, dslType `notes`, mark `{⊛}`) on the STANDARD
-shell, `wholeDocument: true` like {slides}. The Notion / Obsidian idea in unifile's terms: a note is a
-Markdown document in the library, **the WORKSPACE is every note of this app on the device**, and the DSL
-is **cross-file aware** — the first DSL that reads other documents. It bundles its own marked instance
-(`core/notes/render.js md`), not {document}'s markdown.js.
+A dedicated **Roam-style outliner** (abbrev `nts`, dslType `notes`, mark `{⊛}`) on the STANDARD shell,
+`wholeDocument: true` like {slides}. The first cut was Notion-shaped (prose pages with `[[links]]`); the
+user's call was **Roam, not Notion**, so it was rebuilt: a page is an OUTLINE of blocks, the rendered page
+IS the outliner (edit in place), references are Roam's (`[[Page]]`, `#tag` = a page, `((uid))` block
+references, `{{embed: ((uid))}}`), daily notes, linked/unlinked references with breadcrumbs, a right
+sidebar, graph overview, Find-or-Create search. It bundles its own marked instance (`core/notes/render.js`),
+not {document}'s markdown.js. The editor pane WRAPS lines (`EditorView.lineWrapping` — the Notion cut
+didn't, the user's first complaint).
 
-- **The text (`core/notes/parse.js`, pure).** Markdown plus five conventions: `[[Page]]` / `[[Page|alias]]`
-  / `[[Page#Heading]]` / `[[Page#^blockid]]` (a LINK — by title, `aliases:` or apiName, `normKey`
-  case/space-insensitive; `[[#Heading]]` = this page), `![[…]]` on a line of its own (an EMBED), `^id` as the
-  last thing on a block's last line (a BLOCK ID), `#tag` / `#area/sub` (a TAG — `#` after start/space/`(`
-  then a letter, so headings and `#1` are not tags), `@2026-11-01` / `@today` (a DATE). Code (fences +
-  inline spans) is masked first (`maskCode`). `splitBlocks` = Notion's block: a heading, paragraph, fence,
-  quote, table, rule, embed line, or ONE top-level list item each (nested lines ride along), with `from/to`
-  into the document. The front matter is the page's PROPERTIES (`title`, `aliases`, `tags`, anything else).
-- **The index (`core/notes/index.js`).** `buildIndex(docs)` over `{ id, title, apiName, text, updatedAt }`
-  (a `note` field = a cached parse): `resolve(target)` (titles register before names before aliases, so an
-  alias never shadows a title), `resolveRef({target, heading, block})` → the block / the heading's section
-  (`sectionRange`: to the next heading of ≤ level) / the whole body, `backlinks(id)` = one entry per
-  referencing BLOCK (the context Notion shows), `unlinkedMentions(id)` = other pages' blocks writing the
-  title or an alias as whole words outside a link (an alias inside the title matches once — longest wins),
-  `tagList` / `pagesWithTag` (`area` matches `area/sub`), and `graph({ tags, missing, center, depth })` —
-  pages as nodes, links as deduped undirected edges, optional tag nodes and `missing:` nodes for unresolved
-  targets (Obsidian's hollow dots), a local neighbourhood by BFS.
-- **The workspace lives in notes.js (`_ws`).** `refreshWorkspace()` = `state.library.list()` → docs with
-  the OPEN document's live text swapped in (`currentPageId()` = `state.docId`, `'self'` in a quine) →
-  `_indexFrom` (parses cached per `(id, text, title)`) → `'notes-index'`. Refreshed on `document-change` /
-  `saved` / `library-change` and, at render, when older than 1.5 s; `liveIndex()` rebuilds around the live
-  text without an IDB read. A quine's index is this one document; links to other pages stay unresolved
-  and `createPage` says so. **Navigation is two app-level events** (`app.js`): `open-record` `{ id, hit,
-  pane }` (`_openRecordFrom`: `_openRecord` + `mobile-goto-pane` so following a link from the phone's
-  rendered page STAYS on the rendered page) and `create-document` `{ title, content }`
-  (`_createDocument`: titled, named by `suggestApiName` suffixed until free — NO name prompt, so a missing
-  `[[Page]]` is created in one click). `openPage` on the current page is a `dsl-select` + `_scrollPageTo`.
-  A browser-like history (`_hist`: pushed on `document-change`, ‹ › in the bar, Alt-←/→; `_historyGo`
-  sets `navigating` so its own open is not pushed) — the first page is seeded at the first render because
-  init emits no `document-change`.
-- **The page (`render()` → `core/notes/render.js`).** `renderNote` renders the body BLOCK BY BLOCK (one
-  `marked.parser([token])` per top-level token, `links` carried over) into `<div class="nb"
-  data-doc-from/to>` so preview.js's click-back, the hover row and the search marks know the source; marked
-  lists are ONE token (one `.nb`), the index's finer list blocks matter for backlink context / embeds.
-  Extensions: `nbEmbed` (block-level; renders the resolved range in THAT page's context — `withContext`
-  swaps `ctx.pageId`, depth ≤ 3, an `embedStack` key stops cycles — with a crumb `Research › ^key` and ↗ to
-  the source; a mid-line `![[…]]` is just a link `is-embed`), `nbLink` (`<a class="nb-link" data-page
-  data-from data-to>`; `is-missing` = no page → click creates it; `is-dangling` = page but no such
-  heading/block), `nbTag`, `nbDate` (`formatDate`), `nbBlockId` (the `^id` badge; click copies
-  `![[Title#^id]]`); the blockquote renderer turns `> [!type] Title` into a callout (`CALLOUT_GLYPHS`) or a
-  `<details class="nb-toggle">` for `[!toggle]`; the checkbox renderer emits `<button class="nb-check">`
-  and the page's click handler flips the `[ ]`/`[x]` in the text by block offset + nth (`toggleTaskAt` →
-  `dsl-edit`). Above the body: `<h1 class="nb-title">` (hidden when the body opens with the same H1) and
-  the properties table (`renderProperties`: `tags` → chips, ISO dates → `<time>`, else inline Markdown);
-  below: `renderBacklinks` — "N linked references" grouped by page (each block rendered in its page's
-  context, `.nb-ref[data-page data-from data-to]` → open there) + a `<details>` of unlinked mentions with
-  a **Link** button (`_linkMention`: rewrites `[[Title]]` — or `[[Title|mention]]` for an alias — in the
-  OTHER record via `library.save`, or `dsl-edit` when it is this page). Everything is sanitised by
-  DOMPurify in the DSL (data-* survive); the core never emits unescaped user text. `renderToString` /
-  the HTML + PDF exports go through `noteDocument` with `NOTES_EXPORT_CSS`. The `.uf-notes` root is kept
-  across renders (the graph's canvas lives in it); only the bar is rebuilt and the page's innerHTML
-  replaced. The bar (`.nb-bar`, `data-dsl-handled`): ‹ › · Page | Graph · the ⌕ chip while terms are
-  highlighted · Search.
-- **Search (`core/notes/search.js` + `ui/notes-search.js`, Mod-k / the bar / ⋯ / the phone bubble's
-  tap in the render view).** `parseQuery`: words AND'd, `"phrase"`, `#tag` (page filter, `area` ⊇
-  `area/sub`), `title:word`; a single word that is nowhere also matches a title as a SUBSEQUENCE
-  (`fuzzyMatch`, `mtng` → Meeting Notes). Scoring: title exact 100 / prefix 60 / contains 40 / fuzzy 12,
-  tag 30, each heading hit 15, body hit 3, recency ≤ 10; ties → more hits → newer. Hits are one per LINE,
-  heading lines first, `snippetAround` trims to 48 chars a side at word boundaries with `marks` in snippet
-  coordinates and the heading above (`heading`). The palette (`NotesSearch`, `.nbs-*`) groups by page
-  (title marks, apiName, ago; up to 4 hits; "Create page" when no title equals the query; recents on an
-  empty query), ↑↓/Tab move, ↵ opens, Esc closes (a capturing document listener); `mode: 'link'` inserts
-  `[[Title]]` at the tracked caret (`_caret` from `editor-select`, or the action's `editor._view`). Opening
-  a result sets `_terms` → `'notes-search-terms'` → `searchField` marks every occurrence in the editor
-  (`cm-nb-search`) and `_markTerms` wraps the page's text nodes in `<mark class="nb-mark">` — Notion's
-  contextual highlight; Esc in the editor or the chip's × clears. A hit opens in the editor pane on phones
-  (`pane: 'editor'`), a page row keeps the pane.
-- **Graph (`core/notes/graph.js` + `ui/notes-graph.js`, Page | Graph, Mod-Shift-g).** `ForceSim`: O(n²)
-  repulsion (capped at 400 px), springs along edges (`linkDistance` + radii; heavier nodes move less),
-  gravity to the centre, velocity damping, alpha cooling; deterministic per seed (`seededRandom`, a spiral
-  start); `layout()` runs it to rest for tests. `NotesGraph` draws on a canvas (dpr-aware; colours read from
-  the CSS tokens at draw time — the DSL is `themeAware`), remembers positions in a module-level Map so a
-  keystroke's re-render reheats to 0.3 instead of reshuffling, fits once a graph settles (`_fitAfterSettle`),
-  Local (center + depth 2) / All / `#` tag toggle (localStorage `uf_notes_graph_mode` / `_tags`), hover =
-  the neighbourhood lit and the rest dimmed, click = open / search the tag / create the missing page, drag
-  a node (pinned while dragging), wheel + pinch zoom, background pan, ⛶. The host carries
-  `data-dsl-handled` so preview.js's click-back stays out.
-- **Editor.** GFM Markdown + `markdownKeymap`; a GLOBAL `languageData` completion (`notesComplete`): `[[`
-  → the pages (+ "new page" for an unmatched title), `[[Page#` → its headings, `[[Page#^` → its block ids
-  with the block text as detail, `@` → the pages (inserts `[[Title]]`; CM filters on the range AFTER the
-  trigger, so `from` excludes the `@`/`/` and `apply` functions replace the trigger too — the first cut
-  included it and nothing ever matched, real bug) + `today/tomorrow/yesterday`, `#` → the workspace's tags,
-  `/` at a line start → the block menu (`SLASH_BLOCKS`: headings, to-do, lists, toggle, callouts, quote,
-  code, divider, table, link, embed, date, tag). `inlinePlugin` tints `[[links]]` (missing = dashed, via
-  the index), tags, dates, `^ids`; `linkClick` = Mod-click opens / creates. `notesLint`: unresolved link →
-  info with a "Create page" action, a link to a missing heading/block → warning; unknown front-matter keys
-  are NOT linted (any property is welcome). Keys at `Prec.high`: Mod-k, Mod-Shift-g, Mod-Alt-l,
-  Alt-←/→, Escape (clears the highlight; false when none so other Esc bindings run) + a document-level
-  Mod-k / Mod-Shift-g for when the editor has no focus. `dsl.shortcuts` lists them in the help modal
-  (`keyboardHelpSection` reads it — a generic hook). ⋯ / bubble actions: Search…, Graph / page view, Link
-  to page…, Copy block reference (`blockIdEdit`: appends ` ^id` to the block at the caret, keeps an existing
-  one, copies `![[Title#^id]]`); `renderActions` (phone bubble in the render view): Search (the tap —
-  `defaultPrimary`), Graph / page, Fit graph.
-- **Not done / ideas**: links are not rewritten when a page is renamed (use `aliases:`); no `@Person`
-  mentions, no databases / views, no graph export, no column windowing of the backlinks on huge
-  workspaces; the index re-reads the library at most every 1.5 s during typing (fine for hundreds of notes).
+- **The text (`core/notes/parse.js`, pure).** `parseOutline(text, base)`: every line is a BLOCK —
+  `- ` bullets nest by indentation (2 columns; the parent is the nearest open block with a smaller indent),
+  a non-bullet line is a top-level block of its own (`bare`), a line indented deeper than the bullet above
+  CONTINUES it (`content` joins them with `\n`, continuation indent stripped), a fence (bare or inside a
+  bullet) is one `code` block. A block: `line`, `indent`, `depth`, `from/to` (its OWN lines; `to` never
+  below the marker so `- ` keeps its space — a trim bug made every commit grow a trailing space),
+  `textFrom/textTo` + `content` (after the marker, before a trailing `^uid`), `id`, `task` (`{{[[TODO]]}}` /
+  `{{[[DONE]]}}` / `[ ]` / `[x]`, `taskLen`), `heading` (`# ` … `### ` after the task), `children`,
+  `parent`, `subtreeTo`. `scanRefs(content, at)` finds page refs (`[[P]]`, `[[P|alias]]`, `[label]([[P]])`,
+  `#tag`, `#[[two words]]` — `tag: true`), block refs `((uid))` and embeds `{{embed: ((uid))}}` (uid ≥ 3
+  chars, so `((a))` in prose is not one); code is masked first. `parseNote` → `{ meta, bodyFrom, title,
+  aliases, properties, roots, blocks, refs: { pages, blockRefs, embeds }, blockIds }`; front-matter `tags`
+  are page refs too. **Edit primitives** (pure, the outliner dispatches them): `setBlockContent`,
+  `blockSource` (content → `- …` lines at an indent, `^id` kept), `insertSiblingAfter` / `insertChild`,
+  `indentBlock` (null for a first sibling) / `outdentBlock` (shifts the subtree only, so FOLLOWING SIBLINGS
+  BECOME ITS CHILDREN — Roam's rule, free), `deleteBlock` (lifts the children). Daily notes:
+  `dailyTitle` = `October 24th, 2026`, `parseDailyTitle`, `dailyTitleOffset`.
+- **The index (`core/notes/index.js`).** `buildIndex(docs)` (a `note` field = a cached parse):
+  `resolve(target)` (titles register before names before aliases — a tag resolves like any title),
+  `block(uid)` → `{ page, block }` (uids are GLOBAL to the workspace, first definition wins),
+  `refCount(uid)`, `backlinks(id)` = LINKED REFERENCES: one entry per referencing BLOCK in another page
+  (`[[ref]]`, `#tag` or a `((uid))` into one of its blocks) with `crumbs` (ancestors), grouped by page;
+  `unlinkedMentions(id)` = blocks writing the title / an alias outside a reference; `targetList()` =
+  every reference target with its use count (the `[[`/`#` pickers list pages AND targets nobody created);
+  `graph({ missing, center, depth })` — pages as nodes, references as edges (a block ref counts for its
+  page), `missing:` hollow nodes; NO tag nodes (a tag is a page — the Notion cut had them).
+- **The workspace lives in notes.js (`_ws`)** exactly as before: `refreshWorkspace()` = `library.list()`
+  → docs with the open document's live text → `_indexFrom` (parses cached per `(id, text, title)`) →
+  `'notes-index'`; refreshed on `document-change` / `saved` / `library-change` and at render when older
+  than 1.5 s; `liveIndex()` rebuilds around the live text with no IDB read. Navigation = the app-level
+  events `open-record` `{ id, hit, pane }` and `create-document` `{ title, content, pane }` (app.js
+  `_openRecordFrom` / `_createDocument`: `pane` keeps the PHONE on the rendered page when a reference is
+  followed or a page created from it — the Notion cut dropped users into the editor). `createPage` seeds a
+  new page with `- ` (an empty first bullet). `openDaily(offset)` resolves the day's title, else creates
+  it. History (`_hist`, ‹ › / Alt-←→) as before.
+- **The page (`render()` → `core/notes/render.js`).** `renderOutline(page, { index, collapsed, zoom,
+  editable })` → `<ul class="rm-list">` of `<li class="rm-block" data-line data-key data-uid data-doc-from/to
+  data-text-from/to>` with `.rm-row` (`.rm-toggle` caret when it has children, `.rm-bullet` dot,
+  `.rm-content` = inline Markdown via `md.parseInline` + the extensions, `.rm-refcount`) and
+  `.rm-children`; `is-collapsed` hides the children; a ZOOM renders one subtree under `.rm-crumbs`
+  (page › ancestors, `data-line`, −1 = the page); an empty page renders one `is-placeholder` bullet. Inline
+  extensions: `rmPageRef` → `<a class="rm-ref" data-target data-page>` (`is-tag`, `is-missing` = no page
+  yet → click creates it), `rmBlockRef` → `<span class="rm-bref">` holding the referenced block's content
+  (rendered in ITS page's context, depth ≤ 3 + an `embedStack` cycle guard), `rmEmbed` → `<div class="rm-embed">`
+  with the source page crumb and `renderBlock` of the block WITH its children (not editable). The task
+  macro and the heading marks are stripped before inline parsing; `toggleTask(block)` returns the text change.
+  `renderReferences` = Linked References (each `.rm-ref-item[data-page data-from data-to]` = crumbs +
+  the block rendered with its children) + Unlinked References (`<details>`, `<mark class="rm-mention">`,
+  the Link button → `_linkMention`). `renderProperties` as before. The `.uf-notes` root is kept across
+  renders; the bar (`.nb-bar`: ‹ › · Page | Graph · the ⌕ chip · Today · Find) is rebuilt, `.rm-body`
+  (`.rm-main` + `.rm-side`) replaced. **LANDMINE: preview.js calls `teardown()` before EVERY whole-document
+  render** — the DSL's teardown is a deliberate no-op; the first cut reset the edit state and destroyed the
+  graph there, so the 300 ms debounced render after any edit killed the in-place editor ("Tab stops
+  editing"), found by Playwright. Everything is DOMPurified in the DSL; blocks inside `.rm-embed` are
+  excluded wherever the outliner looks blocks up by line (`_mountEditor`, `_visibleLines`).
+- **EDITING IN PLACE (notes.js `_edit`)** — the Roam surface. Click a block's `.rm-content` → `_startEdit`
+  → `_edit = { line, value, caret }` → `_rerender()` → `_mountEditor` swaps the content for a `<textarea
+  class="rm-edit">` (auto-sized) holding the block's RAW content; typing changes only `_edit.value`
+  (the document is untouched, so nothing re-renders under the caret); `_commit()` writes
+  `setBlockContent` through `dsl-edit` (undo history, the text pane follows) when the value changed
+  (trailing spaces trimmed). Keys: Enter = `_splitBlock` (text after the caret becomes the next block — a
+  FIRST CHILD when the block has expanded children, else a sibling — one `dsl-edit` replacing the block's
+  own lines, then `_editLine(newLine)`), Shift-Enter = a soft break (continuation line), Tab / Shift-Tab =
+  commit + `indentBlock` / `outdentBlock` + keep editing (lines don't move), Backspace on an empty
+  childless block = `deleteBlock` + edit the previous visible block, ↑ / ↓ on the first / last line =
+  the previous / next visible block (`_visibleLines` from the DOM, folded subtrees skipped), Esc = commit,
+  blur = commit (deferred a tick; `_edit.keep` holds it during an async pick). A render while editing
+  (the preview's debounce, an index refresh) re-mounts the textarea from `_edit.value/caret` by `line`.
+  **The picker (`.rm-popup`)**: `_popupContext` watches the text before the caret for `[[q`, `#q` and
+  `((q` → `_popupItems` (pages + uncreated targets + "new page"; blocks by their plain text across the
+  workspace), ↑↓ / Enter / Tab / Esc; `_popupPick` wraps the pick (`[[T]]`, `#T` or `#[[T w]]`,
+  `((uid))`) and for a block without an id runs `_ensureUid` (appends ` ^uid` — through `dsl-edit` for this
+  page, `library.save` + a workspace refresh for another). The `.rm-bullet` zooms (`_zoom = {uid|line}`),
+  `.rm-toggle` folds (`_collapsed`: page id → Set of `blockKey`s, session-only like Roam's markdown
+  export), `.rm-check` flips the task, `.rm-refcount` searches the uid; a bullet inside an embed / the
+  sidebar / a reference opens that block. **Shift-click** a page or block reference → `openInSidebar` →
+  `.rm-side` panes (read-only `renderOutline(editable: false)`, × closes; hidden under 900 px). The
+  placeholder bullet of an empty page → `_startEditPlaceholder` writes `- ` and edits it.
+- **Search (`core/notes/search.js` + `ui/notes-search.js`, Mod-k / Mod-u / Find / the phone bubble's
+  tap).** `searchIndex` returns `{ pages, blocks }`: pages whose title holds every term (exact 100 / prefix
+  60 / contains 40 / fuzzy subsequence 12, `#tag` filter = pages referencing it), then BLOCKS whose plain
+  text holds every term, each with `crumbs` and a `snippetFor` around the first match (`marks`). The
+  palette lists Pages → Blocks → "Create page" LAST (↵ opens the best match; the first cut put Create
+  first and ↵ on a text search made a page). Opening a block lands the editor on `textFrom..textTo` and
+  the terms stay highlighted in the editor (`searchField`) and the page (`_markTerms`) until Esc / the
+  chip's ×. `mode: 'link'` inserts `[[Title]]` at the tracked caret.
+- **Graph** as before minus tag nodes (`ui/notes-graph.js`; Local = center + depth 2, All, ⛶).
+- **Editor (the text pane).** GFM Markdown + `markdownKeymap` (Enter continues a bullet, so the text pane
+  is an outliner too) + `EditorView.lineWrapping`; a GLOBAL `languageData` completion: `[[` → pages +
+  uncreated targets (+ "new page"), `((` → blocks by text (`apply` is async: `_ensureUid` then insert),
+  `#` → pages (`#[[…]]` for a title with spaces), `/` → `SLASH` (TODO, DONE, today / tomorrow / yesterday
+  as `[[October 24th, 2026]]`, time, headings, page / block reference, embed, code, bold, italic);
+  `inlinePlugin` tints refs (missing = dimmer), tags, `((uid))`, `^uid`; `linkClick` = Mod-click opens a
+  page ref / block ref. `notesLint` warns only on a `((uid))` / embed no block carries (a reference to an
+  uncreated page is normal in Roam). Keys at `Prec.high`: Mod-k / Mod-u, Mod-Shift-g, Mod-Shift-d (today),
+  Mod-Alt-l, Alt-←/→, Escape; a document-level copy for when the editor has no focus (skipped inside the
+  outliner's textarea). `dsl.shortcuts` → the help modal. Actions: Find or create page…, Today's note,
+  Graph / page view, Reference a page…, Copy block reference; `renderActions`: Find page (the tap), Today,
+  Graph / page, Zoom out. `globalThis.__ufNotesDebug()` reports `{ edit, zoom, side, view, terms }` for
+  Playwright.
+- **Not done / ideas**: no drag-and-drop of blocks, no multi-block selection, no block-level versions
+  (the document's history covers it), no `@Person` mentions, no query blocks / attributes tables; folding
+  is not persisted; renaming a page does not rewrite references (use `aliases:`).
 
 ## Mobile / iOS (hard-won — read before touching layout)
 

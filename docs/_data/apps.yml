@@ -54,7 +54,7 @@
   url: /notes/
   kind: app
   pinned: true
-  excerpt: Connected notes — [[links]], backlinks, block embeds, a graph view and highlighted search.
+  excerpt: A Roam-style outliner — blocks, [[references]], backlinks, daily notes, a graph, search.
 
 # ── Direct links (searchable) ──
 - title: "{document} — download (.html)"
@@ -130,7 +130,7 @@
 - title: "{notes} — download (.html)"
   url: /dl/unifile.nts.html
   kind: download
-  excerpt: Standalone single-file connected-notes app; save and open offline.
+  excerpt: Standalone single-file outliner notes app; save and open offline.
 
 - title: "{notes} — install (PWA)"
   url: /pwa-nts/

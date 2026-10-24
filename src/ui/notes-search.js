@@ -1,19 +1,19 @@
 /**
- * {notes} — QUICK FIND, the Ctrl+K palette (Notion's search, in the app's
- * chrome).  One input over the whole workspace; results grouped by page: the
- * title with its matched letters marked, then the contextual hits — the line
- * around each match, every term highlighted, the heading it sits under.
- * ↑ ↓ move, ↵ opens (a hit lands the editor on that text; the terms stay
- * highlighted in the editor AND the page until Esc), Esc closes.  An empty
- * query lists the recent pages; a query no title equals offers "Create page".
+ * {notes} — FIND OR CREATE PAGE (Roam's search box as a palette; Mod-k).
  *
- * Two modes: `open` (navigate) and `link` (insert `[[Title]]` at the caret —
- * the ⋯ menu's "Link to page…").  The search itself is core/notes/search.js
- * (pure); this file is the DOM.
+ * One input over the whole workspace: the PAGES whose title matches first
+ * (matched letters marked), then the BLOCKS holding the terms — each with its
+ * page and breadcrumb, every term highlighted.  ↑ ↓ move, ↵ opens (a block
+ * lands the editor on it; the terms stay highlighted in the editor AND the
+ * page until Esc), Esc closes.  An empty query lists the recent pages; a
+ * title no page carries offers "Create page".
+ *
+ * Two modes: `open` (navigate) and `link` (insert `[[Title]]` at the caret).
+ * The search itself is core/notes/search.js (pure); this file is the DOM.
  */
 
 import { searchIndex, parseQuery, markText } from '../core/notes/search.js';
-import { normKey } from '../core/notes/parse.js';
+import { normKey, plainText } from '../core/notes/parse.js';
 import { esc } from '../core/notes/render.js';
 import { formatShortcut } from '../core/keys.js';
 
@@ -30,7 +30,6 @@ export class NotesSearch {
     this.h = h;
     this.el = null;
     this.mode = 'open';
-    this._results = [];
     this._rows = [];
     this._active = 0;
     this._token = 0;
@@ -38,15 +37,14 @@ export class NotesSearch {
 
   get isOpen() { return !!this.el; }
 
-  /** Open the palette (focuses the input). */
   async open({ mode = 'open', query = '' } = {}) {
     this.mode = mode;
     if (!this.el) this._build();
     this.el.classList.toggle('is-link-mode', mode === 'link');
-    this.el.querySelector('.nbs-mode').textContent = mode === 'link' ? 'Link to a page' : 'Search the workspace';
+    this.el.querySelector('.nbs-mode').textContent = mode === 'link' ? 'Link to a page' : 'Find or create a page';
     const input = this.el.querySelector('.nbs-input');
     input.value = query;
-    input.placeholder = mode === 'link' ? 'Page title…' : 'Search pages, text, #tags…';
+    input.placeholder = mode === 'link' ? 'Page title…' : 'Find or create a page, search blocks, #tags…';
     requestAnimationFrame(() => { input.focus(); input.select(); });
     await this._search(query);
   }
@@ -62,7 +60,7 @@ export class NotesSearch {
     const el = document.createElement('div');
     el.className = 'nbs-scrim';
     el.innerHTML = `
-      <div class="nbs" role="dialog" aria-modal="true" aria-label="Search">
+      <div class="nbs" role="dialog" aria-modal="true" aria-label="Find or create a page">
         <div class="nbs-head">
           <span class="nbs-icon" aria-hidden="true">⌕</span>
           <input type="text" class="nbs-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search">
@@ -86,7 +84,7 @@ export class NotesSearch {
       const row = e.target.closest('[data-row]');
       if (row && +row.dataset.row !== this._active) { this._active = +row.dataset.row; this._paintActive(false); }
     });
-    list.addEventListener('mousedown', (e) => e.preventDefault());   // keep the input focused
+    list.addEventListener('mousedown', (e) => e.preventDefault());
     list.addEventListener('click', (e) => {
       const row = e.target.closest('[data-row]');
       if (!row) return;
@@ -116,47 +114,42 @@ export class NotesSearch {
     try { index = await this.h.getIndex(); } catch { index = null; }
     if (token !== this._token || !this.el) return;
     const q = String(query ?? '');
-    const results = index ? searchIndex(index, q, { limit: 40, maxHits: 4 }) : [];
+    const { pages, blocks } = index ? searchIndex(index, q) : { pages: [], blocks: [] };
     const terms = parseQuery(q).all;
-    this._results = results;
     this._rows = [];
     const list = this.el.querySelector('.nbs-list');
     const current = this.h.currentId?.() ?? null;
-    let html = '';
     const trimmed = q.trim();
     const exact = trimmed && index ? index.resolve(trimmed) : null;
-    const showCreate = trimmed && !exact && !/^#/.test(trimmed) && this.mode === 'open';
-    if (!trimmed) html += `<div class="nbs-group">Recent</div>`;
-    for (const r of results) {
-      const rowIdx = this._rows.length;
+    let html = '';
+    if (!trimmed) html += `<div class="nbs-group">Recent pages</div>`;
+    else if (pages.length) html += `<div class="nbs-group">Pages</div>`;
+    for (const r of pages) {
+      const i = this._rows.length;
       this._rows.push({ kind: 'page', id: r.page.id, title: r.page.title });
-      const title = markText(r.page.title, r.titleMarks, esc);
       const sub = r.page.apiName ? `<span class="nbs-sub">${esc(r.page.apiName)}</span>` : '';
-      html += `<div class="nbs-item${r.page.id === current ? ' is-current' : ''}" role="option" data-row="${rowIdx}" data-id="${esc(r.page.id)}">`
-        + `<span class="nbs-item-mark">⊛</span><span class="nbs-item-title">${title}</span>${sub}`
-        + `<span class="nbs-item-meta">${esc(_ago(r.page.updatedAt))}${r.totalHits > r.hits.length ? ` · ${r.totalHits} matches` : ''}</span></div>`;
-      if (this.mode === 'open') {
-        for (const h of r.hits) {
-          const hi = this._rows.length;
-          this._rows.push({ kind: 'hit', id: r.page.id, hit: { from: h.from, to: h.to }, title: r.page.title });
-          const crumb = h.heading ? `<span class="nbs-hit-crumb">${esc(h.heading)} ›</span>` : h.kind === 'heading' ? `<span class="nbs-hit-crumb">heading</span>` : '';
-          html += `<div class="nbs-hit" role="option" data-row="${hi}" data-id="${esc(r.page.id)}" data-from="${h.from}" data-to="${h.to}">${crumb}<span class="nbs-hit-text">${markText(h.snippet, h.marks, esc)}</span></div>`;
-        }
+      html += `<div class="nbs-item${r.page.id === current ? ' is-current' : ''}" role="option" data-row="${i}" data-id="${esc(r.page.id)}">`
+        + `<span class="nbs-item-mark">⊛</span><span class="nbs-item-title">${markText(r.page.title, r.titleMarks, esc)}</span>${sub}`
+        + `<span class="nbs-item-meta">${esc(_ago(r.page.updatedAt))}</span></div>`;
+    }
+    if (this.mode === 'open' && blocks.length) {
+      html += `<div class="nbs-group">Blocks</div>`;
+      for (const b of blocks) {
+        const i = this._rows.length;
+        this._rows.push({ kind: 'block', id: b.page.id, hit: { from: b.block.textFrom, to: b.block.textTo }, title: b.page.title });
+        const crumb = [b.page.title, ...b.crumbs.map(c => plainText(c.content).slice(0, 40))].map(esc).join(' › ');
+        html += `<div class="nbs-hit" role="option" data-row="${i}" data-id="${esc(b.page.id)}"><span class="nbs-hit-crumb">${crumb}</span><span class="nbs-hit-text">${markText(b.snippet, b.marks, esc)}</span></div>`;
       }
     }
-    if (showCreate) {
-      const ci = this._rows.length;
-      this._rows.push({ kind: 'create', title: trimmed });
-      html += `<div class="nbs-create" role="option" data-row="${ci}"><span class="nbs-item-mark">+</span>Create page “${esc(trimmed)}”</div>`;
-    }
-    if (this.mode === 'link' && trimmed && !exact) {
-      const ci = this._rows.length;
-      this._rows.push({ kind: 'link', title: trimmed });
-      html += `<div class="nbs-create" role="option" data-row="${ci}"><span class="nbs-item-mark">⟦</span>Link to “${esc(trimmed)}” (a new page)</div>`;
+    // "Create page" comes last: ↵ opens the best match; a brand-new title is one ↓ away.
+    if (trimmed && !exact && !/^#/.test(trimmed)) {
+      const i = this._rows.length;
+      this._rows.push({ kind: this.mode === 'link' ? 'link' : 'create', title: trimmed });
+      html += `<div class="nbs-create" role="option" data-row="${i}"><span class="nbs-item-mark">+</span>${this.mode === 'link' ? 'Link to' : 'Create page'} “${esc(trimmed)}”</div>`;
     }
     if (!html) html = `<div class="nbs-empty">${index ? `Nothing matches “${esc(trimmed)}”.` : 'No workspace — this document stands alone.'}</div>`;
     list.innerHTML = html;
-    this.el.querySelector('.nbs-foot-verb').textContent = this.mode === 'link' ? 'insert link' : 'open';
+    this.el.querySelector('.nbs-foot-verb').textContent = this.mode === 'link' ? 'insert reference' : 'open';
     this._terms = terms;
     this._active = 0;
     this._paintActive(false);
@@ -174,7 +167,7 @@ export class NotesSearch {
     const terms = this._terms ?? [];
     this.close();
     if (this.mode === 'link') {
-      if (row.kind === 'page' || row.kind === 'link' || row.kind === 'hit') this.h.onInsertLink?.(row.title);
+      if (row.kind === 'page' || row.kind === 'link' || row.kind === 'block') this.h.onInsertLink?.(row.title);
       return;
     }
     if (row.kind === 'create') this.h.onCreate?.(row.title);
@@ -182,7 +175,6 @@ export class NotesSearch {
   }
 }
 
-/** The label of the keyboard shortcut that opens the palette. */
 export const SEARCH_SHORTCUT = () => formatShortcut('Mod-k');
 
 export { normKey };

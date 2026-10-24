@@ -108,17 +108,18 @@
 
 - id: notes
   title: "{notes}"
-  tagline: Connected notes — links, backlinks, a graph and search across every note, offline.
+  tagline: A Roam-style outliner — blocks, [[references]], backlinks, daily notes, a graph — offline.
   overview: >
-    A notes app where every note knows the others. Write Markdown; `[[Page]]`
-    links another note (a missing one is created on click), `![[Page#^id]]`
-    embeds one of its blocks, `#tags` and properties organise, and every page
-    ends with who links to it. See the whole workspace as a graph, and find
-    anything with a Notion-style search whose hits are highlighted in context —
-    all on the device, with git-style version history inside each note.
+    Networked notes the Roam way: every page is an outline of blocks you edit
+    in place; `[[Page]]` and `#tag` reference other pages (a missing one is
+    created on click), `((block))` references any block in the workspace and
+    shows it inline, and every page ends with the blocks that reference it.
+    Daily notes, a graph of the workspace, a sidebar for reading beside what
+    you write, and a Find-or-Create search with highlighted hits — all on the
+    device, with git-style version history inside each note.
   features:
     - Works 100% offline — no server, no account, no sync
-    - "[[Links]], block embeds, backlinks and unlinked mentions across notes"
-    - A graph of the workspace, and search with highlighted hits (Ctrl+K)
+    - "An outliner: edit blocks in place, nest with Tab, zoom into any block"
+    - "[[Page]] / #tag / ((block)) references, linked and unlinked references, daily notes, graph, search"
   pwa: /pwa-nts/
   download: /dl/unifile.nts.html
