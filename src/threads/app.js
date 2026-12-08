@@ -1196,7 +1196,7 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
       <div class="wr-sheet-body">
         <label class="wr-field">Your name <input id="th-set-name" type="text" value="${esc(this.prefs.name || '')}" autocomplete="name" placeholder="Stamped on saved versions"></label>
         <label class="wr-field">Width on a wide screen
-          <select id="th-set-layout"><option value="column">A narrow column</option><option value="full">The full window</option></select>
+          <select id="th-set-layout"><option value="full">The full window</option><option value="column">A narrow column</option></select>
         </label>
         <label class="wr-field">Theme
           <select id="th-set-theme"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
@@ -1265,18 +1265,17 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
     setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, duration);
   }
 
-  // ── Width: a narrow column by default, the full window on request ─────────
+  // ── Width: fluid by default, a narrow column on request ───────────────────
 
   /**
-   * The app is built for a tall, thin window, but it is responsive: below
-   * ~560px it simply fills the screen, and on anything wider it is a centred
-   * column ('column', the default) or the whole window ('full' — the thread's
-   * notes and the composer then cap at a readable 1100px).  The choice is a
+   * The app is fluid: it fills the window at every width ('full', the
+   * default). On a wide screen it can instead be a centred ≤ 520px column
+   * ('column').  The choice is a
    * user pref (`thrLayout`): the ⇔ button in the header (shown only when the
    * window is wide enough for it to matter), ⋯ → Full width / Narrow column,
    * Settings, Mod+Shift+\.
    */
-  _layout() { return this.prefs?.thrLayout === 'full' ? 'full' : 'column'; }
+  _layout() { return this.prefs?.thrLayout === 'column' ? 'column' : 'full'; }
 
   _canWiden() { return innerWidth >= 600; }
 
@@ -1310,6 +1309,7 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
    * desktop launch; in a tab the column simply stays narrow (CSS).
    */
   _narrowOnce() {
+    if (this._layout() !== 'column') return;               // fluid by default: never shrink the window unasked
     if (localStorage.getItem('uf_thr_narrowed')) return;
     if (!matchMedia('(display-mode: standalone)').matches || !matchMedia('(pointer: fine)').matches) return;
     localStorage.setItem('uf_thr_narrowed', '1');
@@ -1558,7 +1558,7 @@ Any number of crystals can be open at once.</p>
 <li><b>Tasks</b> (top right, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the crystal's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
 </ul>
 <h2>Width</h2>
-<p>{crystal} is built for a phone or a tall, thin window. On a wider screen it sits in a narrow column; the <b>⇔</b> button in the header (or ⋯ → Full width, Settings, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\\</kbd>) spreads it across the whole window, and the same button brings the column back.</p>
+<p>{crystal} fills the window at any width. On a wide screen the <b>⇔</b> button in the header (or ⋯ → Narrow column, Settings, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\\</kbd>) gathers it into a narrow column in the middle, and the same button spreads it out again.</p>
 <h2>Completing</h2>
 <p>Tap the crystal's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All crystals), where you can still read or reopen it.</p>
 <h2>Saving</h2>

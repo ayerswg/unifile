@@ -1449,13 +1449,12 @@ upub.css for the shared wr-* sheets/toasts/library list/history), reusing `Shell
 for its record + Save + History — but **ONE document per device** (the user's call): no document list, no back arrow,
 no "Documents"/"Rename document" in ⋯; `_loadDocument` names it `crystal` (`data.apiName`; a document named `threads`
 before the rename keeps that name — names are fixed at genesis) so Save never prompts and writes `crystal-A00.uni`…; ⋯ → **Restore from a file…** (`_restoreFromFile`) replaces the threads with a picked copy as
-an unsaved change (no new record). Single user: no authors on notes. Designed for a phone or a tall,
-THIN window but RESPONSIVE (the user's call): below 560px it fills the screen; wider, it is a ≤ 520px centred column
-by default or, on request, the FULL window (`data-layout="full"` on the root, the user pref `thrLayout`, app.js
-`_setLayout`; the header's ⇔ `#th-width` shown only from 600px, ⋯ → Full width / Narrow column, Settings → Width,
-Mod+Shift+\; in full the thread's notes and the composer cap at 1100px, the band + header span the window). An
-installed desktop app narrows its own window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
-Narrow window retries and says so).
+an unsaved change (no new record). Single user: no authors on notes. FLUID (the user's call, 2026-12): it fills the window at every width by default
+(`data-layout="full"`); on request it is a ≤ 520px centred column (`data-layout="column"`, the user pref `thrLayout`,
+app.js `_setLayout`; the header's ⇔ `#th-width` shown only from 600px, ⋯ → Narrow column / Full width, Settings →
+Width, Mod+Shift+\). The first cut defaulted to the column and capped full width at 1100px — the user read that as
+"not responsive". ⋯ → Narrow window also shrinks an installed desktop app's window (`_narrow` → `window.resizeTo`,
+allowed only in app windows); `_narrowOnce` does it unasked only for someone who chose the column.
 
 - **The text (`core/threads/model.js`, pure).** `# Name` opens a thread; `key: value` lines right under it are
   its settings — `spectrum:` (0 = red/most important … 1 = violet), `opened:`, `done:` (ISO UTC), unknown keys
