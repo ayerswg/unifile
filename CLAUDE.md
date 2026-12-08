@@ -1490,7 +1490,11 @@ Narrow window retries and says so).
   it). An empty box is seeded with `<div><br></div>` (focus, `clear()`, emptied by deletes). In a list, a marker of
   ANOTHER kind starts a new list from that item (the items above stay); the same kind stays typed text. Quotes are
   manual too (`_quote`/`_wrapQuote`; `formatBlock` made one blockquote per line) and Enter on an EMPTY quote line
-  leaves the quote (`_leaveQuote`, keydown + `beforeinput insertParagraph`). Paste: image files → assets (`_storeImages` →
+  leaves the quote (`_leaveQuote`, keydown + `beforeinput insertParagraph`). **Backspace at the very start of a list item or a quoted
+  line takes the bullet / quote off THAT line** (`_unwrapAtStart`: it becomes a plain div where it stands, the items
+  below stay a list; a second Backspace joins it to the line above natively) — keydown + `beforeinput
+  deleteContentBackward` (iOS may send keyCode 229, which the keydown handler skips). The browser's own Backspace in an
+  empty bullet did nothing useful (the user's report). Paste: image files → assets (`_storeImages` →
   `<img data-asset>`), a URL over a selection → `createLink`, anything else as plain text. Editing a note in place is a
   second `Composer` (`compact`: Cancel/Save; Esc cancels) mounted after each body render (`_mountEdit`; the in-progress
   value survives a redraw via `_editValue`). Drafts flush per thread (`_flushDraft`, on switch and on pagehide).

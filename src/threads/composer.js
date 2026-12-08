@@ -179,6 +179,8 @@ export class Composer {
     });
     ed.addEventListener('beforeinput', (e) => {
       if (e.inputType === 'insertParagraph' && !e.isComposing && this._leaveQuote()) e.preventDefault();
+      // iOS can send a backspace as keyCode 229, so the keydown path never ran
+      else if (e.inputType === 'deleteContentBackward' && !e.isComposing && this._unwrapAtStart()) e.preventDefault();
     });
     ed.addEventListener('focus', () => { this._seed(); this.host.classList.add('focused'); });
     ed.addEventListener('blur', () => this.host.classList.remove('focused'));
@@ -226,6 +228,7 @@ export class Composer {
       if (e.shiftKey) { e.preventDefault(); document.execCommand('insertParagraph'); this._fixTasks(); this._changed(); }
       return;
     }
+    if (e.key === 'Backspace' && !mod && !e.altKey && this._unwrapAtStart()) { e.preventDefault(); return; }
     if (e.key === 'Escape' && this.o.onCancel) { e.preventDefault(); this.o.onCancel(); return; }
     if (e.key === 'ArrowUp' && !mod && !e.shiftKey && this.isEmpty && this.o.onEditLast) {
       if (this.o.onEditLast()) e.preventDefault();
@@ -326,6 +329,63 @@ export class Composer {
     line.replaceWith(q);
     q.append(line);
     return q;
+  }
+
+  /**
+   * Backspace at the very start of a list item or a quoted line takes the
+   * bullet / quote off THAT line (it becomes a plain line where it stands;
+   * the items below stay a list) — the word-processor way.  A second
+   * Backspace then joins it to the line above as usual.
+   */
+  _unwrapAtStart() {
+    const s = getSelection();
+    if (!s.isCollapsed || !s.rangeCount || this._closest('pre')) return false;
+    const li = this._closest('li');
+    if (li) {
+      if (!this._atStartOf(li)) return false;
+      const list = li.parentNode;
+      const after = [];
+      for (let x = li.nextSibling; x; x = x.nextSibling) after.push(x);
+      const div = document.createElement('div');
+      div.append(...li.childNodes);
+      if (!hasContent(div)) div.innerHTML = '<br>';
+      li.remove();
+      if (after.length) {
+        const tail = list.cloneNode(false);
+        tail.append(...after);
+        list.after(tail);
+      }
+      list.after(div);
+      if (!list.children.length) list.remove();
+      this._caretIn(div, false);
+      this._changed();
+      return true;
+    }
+    const bq = this._closest('blockquote');
+    if (!bq) return false;
+    const line = this._lineBlock(this._anchorNode());
+    if (!line || line.parentNode !== bq || !this._atStartOf(line)) return false;
+    const after = [];
+    for (let x = line.nextSibling; x; x = x.nextSibling) after.push(x);
+    if (after.length) {
+      const tail = document.createElement('blockquote');
+      tail.append(...after);
+      bq.after(tail);
+    }
+    bq.after(line);
+    if (!bq.childNodes.length) bq.remove();
+    this._caretIn(line, false);
+    this._changed();
+    return true;
+  }
+
+  /** The caret sits before anything visible in `el`. */
+  _atStartOf(el) {
+    const s = getSelection();
+    const r = document.createRange();
+    r.setStart(el, 0);
+    try { r.setEnd(s.anchorNode, s.anchorOffset); } catch { return false; }
+    return !r.toString().replace(/\u200b/g, '') && !r.cloneContents().querySelector('img');
   }
 
   /** Enter on an EMPTY line of a quote leaves the quote (like an empty list item leaves the list). */
