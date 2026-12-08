@@ -2,7 +2,7 @@
  * The phone action button — one round `{glyph}` bubble that does three things:
  *
  *   • TAP        runs the PRIMARY action (play/pause for {compose}, undo elsewhere;
- *                Save in the history view, New document in the library);
+ *                Save in the history view);
  *   • LONG-PRESS opens a grid of the view's actions, alphabetical, with the
  *                primary ringed — each tile runs its action, its ☆ makes it
  *                the primary;
@@ -12,7 +12,7 @@
  * The bubble is CONTEXTUAL to the pane that is showing (actions.js
  * listBubbleActions): editor = text/music verbs, render = play (ABC) or zoom
  * to fit / in / out (Mermaid) — otherwise the bubble hides, history = Save /
- * Save to device, library = New / Open from device.  File-level operations and
+ * Save to device.  File-level operations and
  * settings are NOT here — they're under the title dropdown.
  *
  * Corner + primary choice persist in localStorage (primary per DSL + view).
@@ -92,7 +92,7 @@ export class ActionFab {
   // Primary action
   // ---------------------------------------------------------------------------
 
-  /** The pane showing now: 'editor' | 'render' | 'history' | 'library'. */
+  /** The pane showing now: 'editor' | 'render' | 'history'. */
   get view() { return this.root.getAttribute('data-mobile-pane') || 'editor'; }
 
   get primaryId() {

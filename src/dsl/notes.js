@@ -52,6 +52,7 @@ import {
 } from '../core/notes/render.js';
 import { NotesSearch } from '../ui/notes-search.js';
 import { NotesGraph } from '../ui/notes-graph.js';
+import { EXAMPLE as EXAMPLE_TEXT } from '../examples/notes.js';
 
 // ---------------------------------------------------------------------------
 // The workspace index
@@ -157,7 +158,7 @@ export function openPage(id, hit = null, { pane } = {}) {
 export function createPage(title) {
   const t = String(title ?? '').trim();
   if (!t) return;
-  if (!state.library) { window.alert('This document stands alone (no library) — links to other pages cannot be created here.'); return; }
+  if (!state.library) { window.alert('Each {notes} app holds one note — links to other pages cannot be created here.'); return; }
   state.emit('create-document', { title: t });
 }
 
@@ -832,5 +833,7 @@ const notesDSL = {
   },
 };
 
+// What a fresh instance opens with (core/doc-instance.js).
+notesDSL.example = EXAMPLE_TEXT;
 registerDSL(notesDSL);
 export default notesDSL;

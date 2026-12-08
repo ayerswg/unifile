@@ -1,7 +1,7 @@
 {
   "name": "{unifile}",
   "short_name": "{unifile}",
-  "description": "Offline document editor with built-in version history",
+  "description": "One document, offline, with its own version history",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#181818",
@@ -27,14 +27,9 @@
       "purpose": "maskable"
     }
   ],
-  "categories": ["productivity", "utilities"],
-  "file_handlers": [
-    {
-      "action": "./",
-      "accept": {
-        "text/html": [".html"]
-      },
-      "launch_type": "single-client"
-    }
-  ]
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "scope": "./"
 }

@@ -11,8 +11,58 @@
   <title>{unifile}</title>
   <meta name="description" content="Unifile – offline document editor with full version history.">
 
-  <!-- PWA / installability -->
-  <link rel="manifest" href="./manifest.json">
+  <!--
+    ONE DOCUMENT PER INSTANCE (src/core/instance.js).  `<…>/pwa-<abbrev>/<name>/`
+    is an instance named <name> (Cloudflare `_redirects` and the service worker
+    serve this same page there); `<…>/pwa-<abbrev>/` with no name is the naming
+    screen below.  This script runs first: it finds the name, points every
+    relative URL at the app's folder (`<base>`), names the page (the Home Screen
+    label on iOS) and links the per-instance manifest — once the service worker
+    controls the page, so the manifest it answers carries the document's name.
+  -->
+  <script>
+  (function () {
+    var DIR = 'UNIFILE_PWA_DIR';
+    var NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*$/;
+    var RESERVED = /\.(html?|js|css|json|png|webmanifest|ico|txt)$/i;
+    var segs = location.pathname.split('/');
+    var i = segs.lastIndexOf(DIR);
+    var base, name = null;
+    if (i < 0) base = segs.slice(0, -1).join('/') + '/';
+    else {
+      base = segs.slice(0, i + 1).join('/') + '/';
+      var n = segs[i + 1] || '';
+      try { n = decodeURIComponent(n); } catch (e) {}
+      if (n.length <= 64 && NAME_RE.test(n) && !RESERVED.test(n)) name = n;
+    }
+    window.__ufInstance = { name: name, base: base };
+    var b = document.createElement('base');
+    b.href = base;
+    document.head.appendChild(b);
+    if (!name) return;
+    document.title = name;
+    var t = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (t) t.setAttribute('content', name);
+    var linked = false;
+    function link() {
+      if (linked) return;
+      linked = true;
+      var l = document.createElement('link');
+      l.rel = 'manifest';
+      l.href = encodeURIComponent(name) + '/manifest.json';
+      document.head.appendChild(l);
+    }
+    var sw = navigator.serviceWorker;
+    if (!sw) { link(); return; }
+    if (sw.controller) link();
+    else {
+      sw.addEventListener('controllerchange', link);
+      setTimeout(link, 15000);   // no worker after all: the server's manifest
+    }
+  })();
+  </script>
+
+  <!-- PWA / installability: the manifest link is added by the script above. -->
   <!-- Per-variant U-border icons (see build/icons.mjs; PNGs copied from
        templates/icons/<abbrev>/ at build time).  iOS ignores manifest icons —
        the apple-touch-icon link is what the Add-to-Home-Screen flow uses. -->
@@ -105,6 +155,10 @@
     var KEY = 'uf-install-banner:' + location.pathname;   // per-app dismissal
     var standalone = matchMedia('(display-mode: standalone)').matches ||
                      window.navigator.standalone === true;
+    var inst = window.__ufInstance || {};
+    if (!inst.name) return;          // the naming screen: nothing to install yet
+    banner.querySelector('.uf-ib-msg').innerHTML = '<b>Not installed yet.</b> Install <b>' +
+      inst.name + '</b> as an app — it works fully offline, straight from your home screen or dock.';
     var dismissed = false;
     try { dismissed = localStorage.getItem(KEY) === 'dismissed'; } catch (e) {}
     if (standalone || dismissed) return;
@@ -187,10 +241,10 @@
 
   <!--
     PWA DATA STORE
-    Unlike the quine, the PWA keeps its documents in IndexedDB — the document
-    LIBRARY (src/core/library.js): one record per document, each remembered as
-    it was left.  This script tag only names the app (dslType, stamped by the
-    build) and seeds a fresh install's first, empty document.
+    Unlike the quine, the PWA keeps its document in IndexedDB (the
+    `instances` store, one record per installed instance — core/doc-instance.js).
+    This script tag only names the app (dslType, stamped by the build); an
+    instance with nothing of the user's yet opens the example of its type.
   -->
   <script id="unifile-data" type="application/json">
 {
@@ -205,7 +259,99 @@
 }
   </script>
 
-  <script src="./app.js"></script>
+  <!-- NAMING SCREEN (no name in the URL): pick a name → the instance's URL.
+       Self-contained, like the banner; the app itself loads only when named. -->
+  <style>
+    #uf-name-screen { position: fixed; inset: 0; z-index: 10; background: #181818; color: #dedede;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      font-size: 15px; line-height: 1.6; overflow: auto;
+      padding: calc(env(safe-area-inset-top) + 48px) 24px 48px; }
+    @media (prefers-color-scheme: light) { #uf-name-screen { background: #fff; color: #1a1a1a; } }
+    #uf-name-screen .ns-box { max-width: 440px; margin: 0 auto; }
+    #uf-name-screen h1 { font-size: 22px; margin: 0 0 4px; }
+    #uf-name-screen p { margin: 0 0 18px; opacity: .75; }
+    #uf-name-screen form { display: flex; gap: 8px; }
+    #uf-name-screen input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 10px 12px;
+      border-radius: 8px; border: 1px solid #8888; background: transparent; color: inherit; }
+    #uf-name-screen button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 0;
+      background: #3d9bff; color: #fff; cursor: pointer; }
+    #uf-name-screen button:disabled { opacity: .45; cursor: default; }
+    #uf-name-screen .ns-err { color: #e5534b; min-height: 1.6em; font-size: 13px; margin-top: 6px; }
+    #uf-name-screen .ns-list { list-style: none; padding: 0; margin: 8px 0 0; }
+    #uf-name-screen .ns-list a { color: #3d9bff; }
+    #uf-name-screen .ns-h { margin-top: 28px; font-size: 13px; opacity: .6; }
+  </style>
+  <script>
+  (function () {
+    var inst = window.__ufInstance || {};
+    if (inst.name) {
+      document.write('<script src="app.js"><\/script>');
+      return;
+    }
+    var app = 'markdown';
+    try { app = JSON.parse(document.getElementById('unifile-data').textContent).dslType || app; } catch (e) {}
+    var label = document.title;
+    var NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*$/;
+    var RESERVED = /\.(html?|js|css|json|png|webmanifest|ico|txt)$/i;
+    function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+    function suggest(s) {
+      return String(s).trim().replace(/\s+/g, '-').replace(/[^A-Za-z0-9_.-]+/g, '')
+        .replace(/-{2,}/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 64);
+    }
+    function valid(n) { return n.length > 0 && n.length <= 64 && NAME_RE.test(n) && !RESERVED.test(n); }
+    function href(n) { return inst.base + encodeURIComponent(n) + '/'; }
+    var root = document.getElementById('unifile-app');
+    root.innerHTML = '<div id="uf-name-screen"><div class="ns-box">' +
+      '<h1>' + esc(label) + '</h1>' +
+      '<p>Each document is its own app, named after it. Name this one, then install it ' +
+      '(Share → Add to Home Screen on an iPhone) — its icon says what it is, its name which document.</p>' +
+      '<form id="ns-form" autocomplete="off"><input id="ns-name" placeholder="my-document" ' +
+      'autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="64">' +
+      '<button id="ns-go" disabled>Open</button></form>' +
+      '<div class="ns-err" id="ns-err"></div>' +
+      '<div id="ns-known"></div></div></div>';
+    var input = document.getElementById('ns-name');
+    var go = document.getElementById('ns-go');
+    var err = document.getElementById('ns-err');
+    input.addEventListener('input', function () {
+      var n = suggest(input.value);
+      go.disabled = !valid(n);
+      err.textContent = input.value.trim() && !valid(n)
+        ? 'Letters, digits, _ . and single - only.' : (n && n !== input.value.trim() ? 'Will be named ' + n : '');
+    });
+    document.getElementById('ns-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var n = suggest(input.value);
+      if (valid(n)) location.assign(href(n));
+    });
+    input.focus();
+    // The documents this browser already holds for this app.
+    try {
+      var req = indexedDB.open('unifile');
+      req.onupgradeneeded = function (e) { e.target.transaction.abort(); };
+      req.onsuccess = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains('instances')) { db.close(); return; }
+        var names = [];
+        var cur = db.transaction('instances').objectStore('instances').openCursor();
+        cur.onsuccess = function () {
+          var c = cur.result;
+          if (c) {
+            var id = String(c.key || '');
+            if (id.indexOf(app + '/') === 0) names.push(id.slice(app.length + 1));
+            c.continue();
+            return;
+          }
+          db.close();
+          if (!names.length) return;
+          names.sort();
+          document.getElementById('ns-known').innerHTML = '<div class="ns-h">In this browser</div><ul class="ns-list">' +
+            names.map(function (n) { return '<li><a href="' + esc(href(n)) + '">' + esc(n) + '</a></li>'; }).join('') + '</ul>';
+        };
+      };
+    } catch (e) {}
+  })();
+  </script>
 
 </body>
 </html>

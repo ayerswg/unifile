@@ -1,19 +1,18 @@
 /**
- * Phone top bar — `( ‹ )   {♪} Title ● ⌄   ( ◉ )`
+ * Phone top bar — `( ◷ )   {♪} Title ● ⌄   ( ◉ )`
  *
  * Three controls, and that's the whole top chrome on phones (portrait AND
  * landscape; the old landscape dock is gone):
  *
- *   • LEFT circle  — the back arrow (iA Writer's).  Tap → the document
- *                    LIBRARY pane (the list of this app's documents); filled
- *                    (accent) while that pane is showing; tap again → back to
- *                    the editor.  A quine has no library: its left circle is a
- *                    clock and opens the history pane instead.
+ *   • LEFT circle  — the clock.  Tap → the HISTORY pane (the versions, the
+ *                    pending save, the backup); filled (accent) while it is
+ *                    showing; tap again → back to the editor.  One document
+ *                    per app: there is no document list.
  *   • CENTRE       — the app mark in braces + the document title (+ the dirty
  *                    dot while there are unsaved changes) + a caret.  Tap →
  *                    the ONE dropdown with the file-level options: Document,
- *                    File (Save, History, Save to device, Open from device,
- *                    Documents), Export, More (settings).  Same menu in every
+ *                    File (Save, Save to device, History, Restore from a
+ *                    file, New document), Export, More (settings).  Same menu in every
  *                    view.
  *   • RIGHT circle — the eye.  Tap → the rendered DSL; filled while showing;
  *                    tap again → back to the editor.
@@ -37,7 +36,7 @@ import { shortHash } from '../core/hash.js';
 import { appMark } from '../core/brand.js';
 import { listMenuActions, GROUP_LABELS, MENU_GROUPS, esc } from './actions.js';
 
-const PANES = ['library', 'history', 'editor', 'render'];
+const PANES = ['history', 'editor', 'render'];
 const WORKING = 'WORKING';
 
 export class PaneSwitch {
@@ -87,13 +86,11 @@ export class PaneSwitch {
 
   _build(mode) {
     this._mode = mode;
-    // The left circle: the library's back arrow, or (quine — no library) the
-    // history clock.  Decided once per build: state.library is set before the
-    // shell mounts and never changes.
-    const leftPane = state.library ? 'library' : 'history';
+    // The left circle: the history clock.
+    const leftPane = 'history';
     this.el.innerHTML = `
       <button type="button" class="ps-circle ps-left ps-${leftPane}" data-pane="${leftPane}">
-        ${state.library ? _iconBack() : _iconClock()}
+        ${_iconClock()}
       </button>
       <button type="button" class="ps-title-btn" aria-haspopup="menu" aria-expanded="false">
         <span class="ps-mark" aria-hidden="true"></span>
@@ -149,7 +146,7 @@ export class PaneSwitch {
     const renderActive = this._active === 'render';
     n.left.classList.toggle('active', leftActive);
     n.left.setAttribute('aria-pressed', String(leftActive));
-    n.left.setAttribute('aria-label', leftActive ? 'Back to the document' : (leftPane === 'library' ? 'Documents' : 'History'));
+    n.left.setAttribute('aria-label', leftActive ? 'Back to the document' : 'History');
     n.eye.classList.toggle('active', renderActive);
     n.eye.setAttribute('aria-pressed', String(renderActive));
     n.eye.setAttribute('aria-label', renderActive ? 'Back to the editor' : 'Show the rendered document');
@@ -239,11 +236,6 @@ export class PaneSwitch {
 // ---------------------------------------------------------------------------
 // Icons
 // ---------------------------------------------------------------------------
-
-function _iconBack() {
-  return `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M10 3L5 8l5 5"/></svg>`;
-}
 
 function _iconClock() {
   return `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

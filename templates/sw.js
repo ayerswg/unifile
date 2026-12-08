@@ -19,8 +19,44 @@ const APP_SHELL = [
   './icon-192.png',
   './icon-512.png',
   './icon-maskable-512.png',
-  './apple-touch-icon.png'
+  './apple-touch-icon.png',
+  // The quine build of this app: a backup (`<name>-<version>.html`) is this
+  // file with the document's data in it, so it must work offline too.
+  './quine.html'
 ];
+
+// One document per instance: `<scope><name>/` is the instance named <name>.
+// Its page is the app's own index.html, and its manifest is the app's manifest
+// renamed after the document (so the installed icon carries the document's
+// name).  The same names the page accepts (templates/pwa.html).
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*$/;
+const RESERVED = /\.(html?|js|css|json|png|webmanifest|ico|txt)$/i;
+
+function instanceRequest(url) {
+  const scope = new URL(self.registration.scope).pathname;
+  if (!url.pathname.startsWith(scope)) return null;
+  const rest = url.pathname.slice(scope.length).split('/');
+  if (rest.length !== 2) return null;
+  let name = rest[0];
+  try { name = decodeURIComponent(name); } catch (e) { return null; }
+  if (!(name.length <= 64 && NAME_RE.test(name) && !RESERVED.test(name))) return null;
+  const file = rest[1];
+  if (file === '' || file === 'index.html') return { name, kind: 'page' };
+  if (file === 'manifest.json') return { name, kind: 'manifest' };
+  return null;
+}
+
+async function instanceManifest(name) {
+  const res = (await caches.match('./manifest.json')) || (await fetch('./manifest.json'));
+  const m = await res.json();
+  m.name = name;
+  m.short_name = name;
+  m.start_url = './';
+  m.scope = './';
+  const scope = self.registration.scope;
+  m.icons = (m.icons || []).map(i => ({ ...i, src: new URL(i.src.replace(/^(\.\.\/|\.\/)/, ''), scope).href }));
+  return new Response(JSON.stringify(m, null, 2), { headers: { 'Content-Type': 'application/manifest+json' } });
+}
 
 // ---------------------------------------------------------------------------
 // Install – pre-cache the app shell
@@ -76,6 +112,14 @@ self.addEventListener('fetch', (event) => {
 
   // Skip non-GET requests
   if (event.request.method !== 'GET') return;
+
+  const inst = instanceRequest(url);
+  if (inst) {
+    event.respondWith(inst.kind === 'manifest'
+      ? instanceManifest(inst.name)
+      : caches.match('./index.html').then(r => r || fetch(event.request)));
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then(cached => {

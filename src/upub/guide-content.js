@@ -198,66 +198,48 @@ comment whose text you delete resolves itself. On a hardware keyboard,
 Comments are saved with the document (and in its data file), so they
 travel with it into any other unifile app.
 
-## Documents, saves and your device
+## One document, its versions, and your device
 
-The **‹** button at the top left opens your **documents** — every piece you
-have written in {write}, newest first, each one exactly as you left it. Tap
-one to open it, **+ New** to start another, **⋯** on a row to rename,
-duplicate or delete it. You never have to save before switching: the text
-you are typing is remembered as you type.
+Each {write} app holds **one document**, and is named after it. Opening
+{write} on the web asks for a name first (\`my-novel\`); install that page
+and the Home Screen icon is called **my-novel** — the \`{¶}\` mark says it is
+{write}, the name says which piece. **⋯ → New document** opens the naming
+page for another one (on an iPhone it opens in Safari, where you add it to
+the Home Screen as its own app).
 
-The list has a **search bar**: it searches document names *and* their
-text, and shows the matching lines under each document — tap a line to open
-the document right there.
+A brand-new document opens with an **example** to show what {write} can do;
+change it or select all and start your own. What you type is remembered on
+the device as you type it — you never lose text by closing the app.
 
-Two things keep your writing safe, all on your device — nothing is ever
-sent anywhere:
+- **Save** (⋯ menu → Save, or History) keeps a **version** inside the app:
+  \`001\`, then \`002\`, \`003\` … up to \`999\`. A note on the version is
+  optional (History). Tap any version in History to **restore** its text
+  into the editor — nothing is deleted; save again to keep it.
+- **Save to device** writes a **backup** out of the app:
+  \`my-novel-007.html\` — a single file holding {write} itself and the whole
+  history. On iPhone and iPad the share sheet offers **Files / iCloud
+  Drive**; on desktop Chrome and Edge you pick a folder once; elsewhere it
+  downloads. The backup opens in any browser, offline, as a working copy.
+- **Restore from a file…** reads a backup (or a plain text file) back in.
 
-- **Remembered as you type.** Every document's current text, including
-  changes you haven't saved, is stored on the device the moment you type
-  it. You never have to do anything for this.
-- **Save** (⋯ menu → Save, or the Save button in **History**) writes the
-  text to your device as a file — just the text, nothing else — and keeps
-  the same snapshot in the document's **history**. Every save is a new
-  file: \`name-A00.uni\`, then \`name-A01.uni\`, \`name-A02.uni\`… The
-  **name** is asked for once, when the document is created, and never
-  changes (it is what the files are called; the title you see at the top
-  is separate and can change freely). The three-character **version** counts
-  up by itself; **Save as new major** turns \`A07\` into \`B00\` — for a
-  draft you consider a new stage. On desktop Chrome and Edge you pick the
-  folder once and later versions land in it silently; on iPhone and iPad
-  the share sheet offers **Files / iCloud Drive**; elsewhere the file
-  downloads. A note on the version is optional (History → the pending node).
-  In History, tap any version to **restore** its text into the editor —
-  restoring deletes nothing, it puts the old text back as the current
-  (unsaved) state; save again to keep it.
-
-**Open from device** brings a \`.uni\` file back into the documents list on
-any device: the name and version come from the file name, and the history
-starts from there. (Older \`.unifile.json\` files still open, history
-included.)
-
-The dot next to the title (and on the Save menu item) means the device
-doesn't have your latest changes yet. The documents list shows each
-document's last saved file.
-
-Set your author name for saves in **⋯ menu → Settings**.
+The dot next to the title means the text changed since the last version.
+History marks which version the device's backup holds.
 
 ## Where your text lives
 
-- **App (PWA):** documents are stored in the browser's IndexedDB on your
-  device and remembered as you type. Browsers can evict site data under
-  storage pressure — **Save** anything you care about; each version is a
-  plain-text file you keep, and it opens on any device.
+- **App (PWA):** the document is stored in the browser's storage on your
+  device. Browsers can evict site data under storage pressure, and on an
+  iPhone **deleting the Home Screen icon deletes its document** — Save to
+  device now and then: that file is your safety net.
 - **Single-file (.html):** the downloaded file *is* the app and the
-  document in one (there is no documents list in this mode). "Save a copy"
-  regenerates the file with your latest text and history embedded.
+  document in one. **Save** asks for a name the first time and writes
+  \`<name>-<version>.html\` — the next file to keep.
 
 ## iOS install
 
 Open the {write} page in Safari → Share → **Add to Home Screen**. The app
 then launches full-screen, works completely offline, and keeps your
-documents on the device. The share sheet is used for all exports, so you
+document on the device. The share sheet is used for all exports, so you
 can save straight to Files, Books, or any app.
 
 ## Updates

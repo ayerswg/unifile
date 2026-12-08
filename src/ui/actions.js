@@ -10,9 +10,8 @@
  *                 (ABC), comment, comment out, indent · outdent, undo · redo
  *       render  → play / pause (ABC); zoom to fit · zoom in · zoom out
  *                 (Mermaid) — nothing for other DSLs (bubble hides)
- *       history → Save (the tap: the next version to the device), Save with
- *                 a note…, Save as new major version
- *       library → New document (the tap), Open from device…
+ *       history → Save (the tap: the next version, 001 …), Save with a
+ *                 note…, Save to device (the backup)
  *
  * Every action carries a single UTF-8 TEXT glyph (never an emoji — code points
  * with an emoji presentation get U+FE0E appended so iOS keeps them monochrome)
@@ -23,7 +22,7 @@
 
 import { state, PANELS } from './state.js';
 import { getDSL, listDSLs, commentTokensFor } from '../dsl/registry.js';
-import { generateQuine, downloadFile, downloadBlob } from '../core/storage.js';
+import { downloadFile, downloadBlob } from '../core/storage.js';
 import { showDslHelpModal, showExtensionsModal } from './topbar.js';
 import { showArchivedCommentsModal } from './comments.js';
 import { zoomAll as mermaidZoom } from '../dsl/mermaid-zoom.js';
@@ -50,7 +49,6 @@ export function dslActions(dslId = currentDslId()) {
  */
 export function defaultPrimary(dslId, view = 'editor') {
   if (view === 'history') return 'save';
-  if (view === 'library') return 'new';
   if (dslId === 'abcjs') return 'play';
   // The diagram's render view: a tap re-fits the diagram (zoom to extents).
   if (view === 'render' && dslId === 'mermaid') return 'fit';
@@ -114,16 +112,8 @@ export function listBubbleActions(ctx = {}, view = 'editor') {
       run: () => state.emit('save-document') }));
     acts.push(mk({ id: 'save-msg', label: 'Save with a note…', key: '1 save msg', glyph: '✎', star: false,
       disabled: !state.needsSave, run: () => composeCommit() }));
-    const major = state.nextMajorVersion;
-    if (major) acts.push(mk({ id: 'save-major', label: `Save as ${major}`, key: '2 major', glyph: '⇈', star: false,
-      run: () => state.emit('save-major') }));
-    return acts;
-  }
-
-  if (view === 'library') {
-    acts.push(mk({ id: 'new', label: 'New document', key: '0 new', glyph: '+', run: () => state.emit('new-document') }));
-    acts.push(mk({ id: 'open-device', label: 'Open from device…', key: '1 open', glyph: '⤒', star: false,
-      run: () => state.emit('open-from-device') }));
+    if (!state.instance?.isQuine) acts.push(mk({ id: 'save-device', label: 'Save to device', key: '2 device', glyph: '⤓',
+      run: () => state.emit('save-to-device') }));
     return acts;
   }
 
@@ -177,8 +167,6 @@ export function listMenuActions(ctx = {}) {
   const add = (a) => acts.push(mk(a));
 
   const hasCommits = (state.vcs?.log?.().length ?? 0) > 0;
-  add({ id: 'new-doc', label: 'New document', glyph: '+', group: 'document',
-        run: () => state.emit('new-document') });
   add({ id: 'rename', label: 'Rename document…', glyph: '✎', group: 'document', run: () => renameDoc() });
   add({ id: 'help', label: 'Help…', glyph: '?', group: 'document', run: () => showDslHelpModal(dslId) });
   for (const a of dslActions(dslId)) {
@@ -188,19 +176,18 @@ export function listMenuActions(ctx = {}) {
         run: () => state.activePanel === PANELS.BLAME ? state.closePanel() : state.openPanel(PANELS.BLAME) });
 
   const next = state.nextSaveVersion;
-  const major = state.nextMajorVersion;
-  add({ id: 'save', label: next ? `Save ${next} to device` : 'Save', glyph: '◉', group: 'file', disabled: !state.needsSave,
+  const latest = state.latestVersion;
+  const isQuine = !!state.instance?.isQuine;
+  add({ id: 'save', label: next ? `Save ${next}` : 'Save', glyph: '◉', group: 'file', disabled: !state.needsSave,
         run: () => state.emit('save-document') });
-  if (major) add({ id: 'save-major', label: `Save as ${major} (new major)`, glyph: '⇈', group: 'file',
-        run: () => state.emit('save-major') });
-  add({ id: 'history', label: state.data?.savedVersion ? `History — at ${state.data.savedVersion}` : 'History', glyph: '◷', group: 'file',
+  if (!isQuine) add({ id: 'save-device', label: 'Save to device…', glyph: '⤓', group: 'file',
+        run: () => state.emit('save-to-device') });
+  add({ id: 'history', label: latest ? `History — at ${latest}` : 'History', glyph: '◷', group: 'file',
         run: () => state.emit('mobile-goto-pane', 'history') });
-  add({ id: 'open-device', label: 'Open from device…', glyph: '⤒', group: 'file',
+  add({ id: 'open-device', label: 'Restore from a file…', glyph: '⤒', group: 'file',
         run: () => state.emit('open-from-device') });
-  if (state.library) {
-    add({ id: 'library', label: 'Documents…', glyph: '‹', group: 'file',
-          run: () => state.emit('open-library') });
-  }
+  add({ id: 'new-doc', label: isQuine ? 'New document (a fresh copy)…' : 'New document (install another)…', glyph: '+', group: 'file',
+        run: () => state.emit('new-document') });
   if (listDSLs().some(d => (d.extensionSlots?.length ?? 0) > 0)) {
     add({ id: 'extensions', label: 'Extensions…', glyph: '⧉', group: 'file', run: () => showExtensionsModal() });
   }
@@ -211,8 +198,8 @@ export function listMenuActions(ctx = {}) {
     add({ id: `export:${key}`, label: `Export ${exp.label ?? key}`, glyph: EXPORT_GLYPHS[key] ?? '↗',
           group: 'export', run: () => exportFormat(dslId, key) });
   }
-  add({ id: 'export-app', label: 'Export as app (.html)…', glyph: '⊡', group: 'export',
-        run: () => exportApp(ctx.handlers) });
+  if (isQuine) add({ id: 'export-app', label: 'Save a copy (.html)…', glyph: '⊡', group: 'export',
+        run: () => exportApp() });
 
   add({ id: 'archived', label: 'Resolved comments…', glyph: '❝', group: 'more',
         run: () => showArchivedCommentsModal() });
@@ -258,15 +245,9 @@ export async function exportFormat(dslId, key) {
   }
 }
 
-export async function exportApp(handlers) {
-  try {
-    const preview = await handlers?.renderPreview?.() ?? '';
-    const data = { ...state.data, ...(state.vcs?.serialize?.() ?? {}) };
-    const html = generateQuine(data, preview, state.title);
-    downloadFile(html, slug(state.title) + '.html', 'text/html');
-  } catch (err) {
-    window.alert(`Export failed: ${err?.message ?? err}`);
-  }
+/** The app + the document in one file = the backup (core/doc-instance.js). */
+export async function exportApp() {
+  state.emit('save-to-device');
 }
 
 export function slug(s) {

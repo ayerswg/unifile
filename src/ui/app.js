@@ -13,20 +13,9 @@ import {
   loadUserPrefs,
   saveUserPrefs,
   IS_QUINE,
-  saveDraft,
-  loadDraft,
-  clearDraft,
   requestPersistentStorage,
-  idbLibraryStore,
-  loadFromIDB,
 } from '../core/storage.js';
-import {
-  Library, localPrefs, emptyData, isSavedToDevice, nextVersion, isValidApiName, suggestApiName,
-  versionFileName, LAST_VERSION,
-} from '../core/library.js';
-import {
-  saveVersionToDevice, pickDocumentFromDevice, adoptDeviceDocument, dataFromPickedFile,
-} from '../core/device-file.js';
+import { DocInstance } from '../core/doc-instance.js';
 import { pruneAssets } from '../core/assets.js';
 import { isEncrypted, decryptData } from '../core/crypto.js';
 import { getDSL } from '../dsl/registry.js';
@@ -47,7 +36,6 @@ import { BlameView } from './blame-view.js';
 import { migrateCommentThreads } from './comments.js';
 import { ExportDialog } from './export-dialog.js';
 import { SettingsPanel } from './settings-panel.js';
-import { LibraryPane } from './library-pane.js';
 
 export class App {
   constructor() {
@@ -65,10 +53,10 @@ export class App {
     // 1. Capture template BEFORE rendering any UI
     if (IS_QUINE) captureTemplate();
 
-    // 2. Load the document.
-    //    Quine: the data embedded in this very file.
-    //    PWA:   the document library (core/library.js) — the last-opened record,
-    //           migrating the pre-library single document on first launch.
+    // 2. Load the document — ONE per instance (core/doc-instance.js).
+    //    Quine: the data embedded in this very file (+ its crash draft).
+    //    PWA:   the instance's record, named by the URL (`…/pwa-abc/<name>/`).
+    //    Nothing of the user's yet → the type's example.
     let data;
     try {
       data = loadEmbeddedData();
@@ -82,43 +70,19 @@ export class App {
       if (!data) return; // user cancelled
     }
 
-    if (!IS_QUINE) {
-      const app = data.dslType ?? 'markdown';
-      state.library = new Library(idbLibraryStore(), { app, prefs: localPrefs() });
-      let rec = null;
-      try {
-        rec = await state.library.resolveCurrent();
-        if (!rec) {
-          // First launch on the library: adopt the old single document (and the
-          // crash-recovery draft that used to carry its unsaved text).
-          let legacy = null;
-          try { legacy = await loadFromIDB('default'); } catch { /* none */ }
-          rec = await state.library.migrateLegacy({ data: legacy, draftContent: loadDraft()?.content ?? null });
-          if (rec) clearDraft();
-        }
-        if (!rec) rec = await state.library.create(emptyData(app, { version: data.version }));
-      } catch (e) {
-        console.warn('[library] unavailable, running on the embedded document:', e);
-        state.library = null;
-      }
-      if (rec) {
-        data = rec.data;
-        state.docId = rec.id;
-        state.library.currentId = rec.id;
-        state.deviceFile = _deviceFileOf(rec);
-      }
-    }
+    const app = data.dslType ?? 'markdown';
+    state.instance = new DocInstance(this._shellAdapter(app), { app, version: data.version });
+    data = await state.instance.boot(data);
 
     // 3. Load user preferences
     const prefs = loadUserPrefs();
     state.user = { name: prefs.name ?? '', email: prefs.email ?? '' };
 
     // 4. Initialise the history (one linear line; a detached head from an
-    //    older file is reattached, its working text kept — see library.js)
+    //    older file is reattached, its working text kept — see instance.js)
     const vcs = new VCS(data);
     vcs.detachedHead = null;
-    const currentContent = (!IS_QUINE && typeof data.currentContent === 'string')
-      ? data.currentContent : vcs.headContent;
+    const currentContent = typeof data.currentContent === 'string' ? data.currentContent : vcs.headContent;
 
     // 5. Update state — on small screens split view is impractical; default to preview
     let viewMode = prefs.viewMode ?? VIEW_MODES.SPLIT;
@@ -140,24 +104,15 @@ export class App {
       secondaryModel: fmMeta.model2 ?? null,
     });
 
-    // 5b. Quine only: restore the crash-recovery draft if the user left unsaved
-    //     changes (a quine can't rewrite itself; the PWA's library record holds
-    //     the working text itself — see _persistSoon).
-    if (IS_QUINE) {
-      const draft = loadDraft();
-      if (draft && draft.content !== currentContent) {
-        state.update({ currentContent: draft.content, isDirty: true });
-      }
-    }
-
-    // 5c. Remember every edit: the library record (PWA) or the draft (quine),
-    //     debounced.  Title changes, comments and assets persist the same way.
+    // 5c. Remember every edit: the instance's record (PWA) or the draft
+    //     (quine), debounced.  Title changes, comments and assets persist too.
     state.on('content-change', () => this._persistSoon());
     state.on('comments-change', () => this._persistSoon());
     state.on('assets-change', () => this._persistSoon(0));
     state.on('change', () => {
-      if (state.docId && state.title !== this._persistedTitle) this._persistSoon();
+      if (state.title !== this._persistedTitle) this._persistSoon();
     });
+    if (!IS_QUINE) document.title = state.instance.name;
     this._persistedTitle = state.title;
     // Flush a pending write when the page is hidden / closed (iOS kills PWAs
     // without warning; a 1 s debounce would lose the last keystrokes).
@@ -165,20 +120,13 @@ export class App {
     window.addEventListener('pagehide', () => this._persistNow());
 
     // 5d. The file-level verbs (title dropdown, hamburger menu, shortcuts):
-    //     Save (the next version written to the device + its snapshot in
-    //     history), Save as a new major version, Open from device, the library.
-    state.on('save-document',    (o) => this.saveDocument(o && typeof o === 'object' && ('major' in o || 'message' in o) ? o : {}));
-    state.on('save-major',       () => this.saveDocument({ major: true }));
-    state.on('open-from-device', () => this._openFromDevice());
-    state.on('new-document',     () => this._newDocument());
-    // Cross-document navigation from a DSL ({notes}'s [[links]], its search
-    // palette and graph): open a library record, optionally on a text range,
-    // and create a document by TITLE without the name prompt.
-    state.on('open-record',      ({ id, hit, pane }) => this._openRecordFrom(id, hit, pane));
-    state.on('create-document',  ({ title, content }) => this._createDocument({ title, content }));
+    //     Save (the next version, 001 …), Save to device (the backup quine),
+    //     Restore from a file, New document (another instance).
+    state.on('save-document',    (o) => this.saveDocument(o && typeof o === 'object' && 'message' in o ? o : {}));
+    state.on('save-to-device',   () => state.instance.backupToDevice());
+    state.on('open-from-device', () => state.instance.restoreFromDevice());
+    state.on('new-document',     () => state.instance.newDocument());
     state.on('restore-version',  (hash) => this._restoreVersion(hash));
-    state.on('open-library',     () => this._showLibrary(true));
-    state.on('close-library',    () => this._showLibrary(false));
 
     // 5e. Commit diff view: toggle `data-diff` on the shell so CSS swaps the
     //     panes for the read-only diff overlay + its bottom picker bar.
@@ -238,7 +186,6 @@ export class App {
       <div id="uf-site-nav"></div>
       <div id="uf-topbar"></div>
       <div id="uf-main">
-        <div id="uf-library" aria-label="Documents"></div>
         <div id="uf-commit-log" aria-label="Save history"></div>
         <div id="uf-editor-wrap"></div>
         <div id="uf-divider" class="pane-divider">
@@ -340,17 +287,6 @@ export class App {
     this._components.diffBar  = new DiffBar(document.getElementById('uf-diff-bar'), {
       onRestore: (hash) => this._restoreVersion(hash),
     });
-    // The document library — the list behind the back arrow (phone pane /
-    // desktop drawer).  Quines have no library; the element stays empty.
-    this._components.library = new LibraryPane(document.getElementById('uf-library'), {
-      open:           (id, hit) => this._openRecord(id, hit),
-      create:         ()   => this._newDocument(),
-      remove:         (id) => this._removeRecord(id),
-      duplicate:      (id) => this._duplicateRecord(id),
-      rename:         (id, title) => this._renameRecord(id, title),
-      openFromDevice: ()   => this._openFromDevice(),
-      close:          ()   => this._showLibrary(false),
-    });
 
     this._components.blame = new BlameView(
       document.getElementById('uf-blame-panel')
@@ -379,7 +315,7 @@ export class App {
        * snapshot in history.  Reached from the Save pill / Cmd+S (no message)
        * and the pending node in the history list (message + major switch).
        */
-      onSave: ({ message, major } = {}) => this.saveDocument({ message, major }),
+      onSave: ({ message } = {}) => this.saveDocument({ message }),
 
       renderPreview: async () => {
         const preview = this._components.preview;
@@ -395,115 +331,60 @@ export class App {
         return this._components.preview?.exportSlidesPptx();
       },
 
-      onNewDocument:  () => this._newDocument(),
+      onNewDocument:  () => state.instance?.newDocument(),
     };
   }
 
   // ---------------------------------------------------------------------------
-  // Saving — two layers, both on the device (see core/library.js):
-  //   remember → every edit lands in the library record (debounced); the app
-  //              remembering, not a save
-  //   SAVE     → the one save verb: the text written to the device as
-  //              `<name>-<version>.uni` (A00, A01 … a major bump → B00) and the
-  //              same snapshot tagged in history.  The device write comes
-  //              first: a cancelled save burns no version, leaves no snapshot.
+  // Saving — one document per instance (core/doc-instance.js):
+  //   remember → every edit lands in the instance's record (debounced)
+  //   SAVE     → the next version, 001 … 999, a snapshot in history (a quine
+  //              also writes itself out: the file is the document)
+  //   BACKUP   → `<name>-<version>.html`, the app + the whole history, out of
+  //              the sandbox ("Save to device")
   // ---------------------------------------------------------------------------
 
   /** Whether there is anything to save (see state.needsSave). */
   get needsSave() { return state.needsSave; }
 
-  /**
-   * Save: the next version to the device (+ its snapshot in history).
-   * @param {object} [o]
-   * @param {string}  [o.message]  an optional note on this version
-   * @param {boolean} [o.major]    bump the letter (A07 → B00) instead of the number
-   */
-  async saveDocument({ message = '', major = false } = {}) {
-    if (this._saving) return 'busy';
-    if (!this.needsSave && !major) return 'clean';
-    this._saving = true;
-    try {
-      const apiName = await this._ensureApiName();
-      if (!apiName) return 'cancelled';
-      const version = nextVersion(state.data?.savedVersion, { major });
-      if (!version) {
-        window.alert(`This document is at ${LAST_VERSION}, the last version the scheme allows. Duplicate it to keep going.`);
-        return 'exhausted';
-      }
-      const text = state.currentContent;
-      const { result, fileName, handle, error } = await saveVersionToDevice({
-        library: state.library, docId: state.docId, text, apiName, version, mark: false,
-      });
-      if (result === 'failed') { window.alert('Could not write the file: ' + (error?.message ?? error)); return result; }
-      if (result === 'cancelled') return result;
-
-      // The file is on the device: now the matching snapshot in history.
-      const prefs = loadUserPrefs();
-      await state.vcs.commit({
-        content: text,
-        message: message || '',
-        author: (prefs.name || '').trim() || 'anonymous',
-        email: (prefs.email || '').trim() || '',
-        tag: version,
-      });
-      state.update({ data: { ...state.data, ...state.vcs.serialize(), apiName, savedVersion: version }, isDirty: false });
-      clearDraft();
-      if (state.library && state.docId) {
-        await this._persistNow();
-        const rec = await state.library.markSaved(state.docId, { fileName, version, ...(handle ? { handle } : {}) });
-        this._setDeviceFile(_deviceFileOf(rec));
-      } else {
-        // A quine has no record: the save is remembered on the data object.
-        this._setDeviceFile({ fileName, savedAt: Date.now(), savedHead: state.headHash, saved: true, linked: false, version });
-      }
-      this._refreshPersistenceBanner();
-      state.emit('saved', { version, fileName, result });
-      return result;
-    } finally {
-      this._saving = false;
-    }
+  /** Save the next version. */
+  async saveDocument({ message = '' } = {}) {
+    const r = await state.instance?.saveVersion({ message });
+    this._refreshPersistenceBanner();
+    if (r && r !== 'clean' && r !== 'busy') state.emit('saved', { version: state.latestVersion, result: r });
+    return r;
   }
 
-  /**
-   * The document's name — fixed at genesis, carried by its file names
-   * (`<name>-<version>.uni`).  A document created before names existed (or
-   * migrated) is asked once, at its first save.  Null when the user declines.
-   */
-  async _ensureApiName() {
-    if (state.data?.apiName) return state.data.apiName;
-    const apiName = await this._promptApiName(suggestApiName(state.title), { title: state.title, exceptId: state.docId });
-    if (!apiName) return null;
-    // A document still called "Untitled" takes its name as its title too.
-    const title = (!state.title || state.title === 'Untitled') ? apiName : state.title;
-    state.update({ data: { ...state.data, apiName, title } });
-    await this._persistNow();
-    return apiName;
+  /** The shell adapter DocInstance drives (see core/doc-instance.js). */
+  _shellAdapter(app) {
+    const self = this;
+    return {
+      getData: () => this._currentDataObject(),
+      load: (data) => this._loadDataObject(data),
+      async commit(message, tag) {
+        const prefs = loadUserPrefs();
+        await state.vcs.commit({
+          content: state.currentContent,
+          message: message || '',
+          author: (prefs.name || '').trim() || 'anonymous',
+          email: (prefs.email || '').trim() || '',
+          tag,
+        });
+        state.update({ data: { ...state.data, ...state.vcs.serialize() }, isDirty: false });
+      },
+      patchData: (patch) => { state.data = { ...state.data, ...patch }; },
+      content: () => state.currentContent ?? '',
+      title: () => state.title,
+      isDirty: () => !!state.isDirty,
+      persistNow: () => this._persistNow(),
+      preview: () => this._components.preview?.renderToString(state.currentContent, state.data?.dslType) ?? '',
+      get example() { try { return getDSL(app)?.example ?? null; } catch { return null; } },
+      toast: (msg) => _toast(msg),
+      changed() { state.emit('device-change'); self._refreshPersistenceBanner(); },
+    };
   }
 
-  /**
-   * Ask for a document name until it is valid and free (or cancelled).
-   * Letters, digits, `_`, `.` and `-`; it becomes the file name's stem.
-   * `exceptId` = the document being named (its own record doesn't clash);
-   * a NEW document excepts nothing.
-   */
-  async _promptApiName(suggested = '', { title, exceptId = null } = {}) {
-    let hint = '';
-    for (;;) {
-      const raw = window.prompt(
-        `${hint}Name this document${title && title !== 'Untitled' ? ` (“${title}”)` : ''}.\n` +
-        `It names its files — ${versionFileName(suggested || 'name', 'A00')} — and can't be changed later.\n` +
-        `Letters, digits, _ . and - only.`, suggested);
-      if (raw == null) return null;
-      const name = raw.trim();
-      if (!isValidApiName(name)) { hint = `“${name}” isn't a valid name. `; suggested = suggestApiName(name) || suggested; continue; }
-      if (state.library && !(await state.library.isApiNameFree(name, { exceptId }))) {
-        hint = `“${name}” is already a document here. `; suggested = name; continue;
-      }
-      return name;
-    }
-  }
-
-  /** Debounced persist of the whole document state (library record or draft). */
+  /** Debounced persist of the whole document state (instance record or quine draft). */
   _persistSoon(delay = 1000) {
     clearTimeout(this._persistTimer);
     this._persistTimer = setTimeout(() => this._persistNow(), delay);
@@ -511,210 +392,8 @@ export class App {
 
   async _persistNow() {
     clearTimeout(this._persistTimer);
-    if (IS_QUINE || !state.library || !state.docId) {
-      if (state.isDirty) saveDraft(state.currentContent, state.headHash);
-      // No record to compare against: the device holds the last save until
-      // the text moves off it.
-      const dev = state.deviceFile;
-      if (dev) this._setDeviceFile({ ...dev, saved: !state.isDirty && state.headHash === dev.savedHead });
-      return;
-    }
-    const docId = state.docId;
-    const data = this._currentDataObject();
     this._persistedTitle = state.title;
-    try {
-      const rec = await state.library.save(docId, { data });
-      if (state.docId === docId) this._setDeviceFile(_deviceFileOf(rec));
-    } catch (e) {
-      console.warn('[library] persist failed:', e);
-    }
-  }
-
-  /**
-   * Mirror a record's device-file link into state; `device-change` lets the
-   * top bar's pill and the library list repaint when the saved/stale flag or
-   * the file name moves (the generic `change` would re-render everything).
-   */
-  _setDeviceFile(next) {
-    const prev = state.deviceFile;
-    state.deviceFile = next;
-    const key = (d) => d ? `${d.saved}|${d.linked}|${d.fileName}|${d.savedHead}|${d.version}` : '';
-    if (key(prev) !== key(next)) state.emit('device-change', next);
-  }
-
-  /**
-   * Open from device: a `<name>-<version>.uni` (or an older `.unifile.json`)
-   * picked from the device becomes a new library document, named after the
-   * file and starting at its version.  In a quine it replaces the document.
-   */
-  async _openFromDevice() {
-    let picked;
-    try {
-      picked = await pickDocumentFromDevice({ library: state.library });
-    } catch (e) {
-      window.alert(e?.message ?? String(e));
-      return;
-    }
-    if (!picked) return;
-    const prefs = loadUserPrefs();
-    const identity = { author: (prefs.name || '').trim() || 'anonymous', email: (prefs.email || '').trim() || '' };
-    if (!state.library) {
-      if (this.needsSave && state.currentContent && !confirm('Open this file and discard your unsaved changes?')) return;
-      this._loadDataObject(await dataFromPickedFile(state.data?.dslType ?? 'markdown', picked, identity));
-      const d = state.data;
-      this._setDeviceFile(d.savedVersion ? { fileName: picked.fileName, savedAt: Date.now(), savedHead: state.headHash, saved: true, linked: false, version: d.savedVersion } : null);
-      return;
-    }
-    await this._persistNow();
-    const rec = await adoptDeviceDocument(state.library, picked, identity);
-    await this._openRecord(rec.id);
-  }
-
-  // ---------------------------------------------------------------------------
-  // The library — many documents per app
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Show / hide the document list (phone: a pane; desktop: a collapsible
-   * sidebar on the left — it stays open while you work, and whether it was
-   * open is remembered).
-   */
-  _showLibrary(open) {
-    if (!state.library) return;
-    const root = document.getElementById('unifile-app');
-    if (_isMobile()) {
-      state.emit('mobile-goto-pane', open ? 'library' : 'editor');
-      return;
-    }
-    root.toggleAttribute('data-library', open);
-    try { localStorage.setItem('uf_library_open', open ? '1' : '0'); } catch { /* private mode */ }
-    if (open) this._components.library?.refresh();
-    state.emit('library-change', { open });
-    requestAnimationFrame(() => this._components.editor?.refresh());
-  }
-
-  /**
-   * Switch the open document to a library record; with `hit` ({from, to},
-   * a search hit) the editor lands on that text.  On desktop the sidebar
-   * stays open (it is a panel, not a drawer); phones go to the editor.
-   */
-  async _openRecord(id, hit = null) {
-    if (!state.library || !id) return;
-    if (id !== state.docId) {
-      await this._persistNow();                      // the outgoing document's last edits
-      const rec = await state.library.get(id);
-      if (!rec) return;
-      state.closeDiff?.();
-      state.docId = rec.id;
-      state.library.currentId = rec.id;
-      this._setDeviceFile(_deviceFileOf(rec));
-      this._loadDataObject(rec.data);
-    }
-    if (_isMobile()) this._showLibrary(false);
-    if (hit) this._components.editor?.goTo(hit.from, hit.to);
-    else if (!_isMobile()) this._components.editor?.focus?.();
-  }
-
-  /**
-   * A fresh, empty document in the library (quine: replaces the document).
-   * Its name is asked for here, at genesis — it is fixed for good and names
-   * every file the document is saved as.
-   */
-  async _newDocument() {
-    if (!state.library && this.needsSave && state.currentContent
-        && !confirm('Start a new document? Unsaved changes will be lost.')) return;
-    const apiName = await this._promptApiName('');
-    if (!apiName) return;
-    const data = emptyData(state.data?.dslType ?? 'markdown', {
-      title: apiName,
-      version: state.data?.version,
-      // Keep the user's configured extension slots (e.g. abc soundfont).
-      extra: {
-        apiName,
-        ...(state.data?.pluginExtensions ? { pluginExtensions: { ...state.data.pluginExtensions } } : {}),
-      },
-    });
-    if (!state.library) {
-      state.closeDiff?.();
-      this._loadDataObject(data);
-      this._setDeviceFile(null);
-      return;
-    }
-    await this._persistNow();
-    const rec = await state.library.create(data);
-    await this._openRecord(rec.id);
-    state.emit('mobile-goto-pane', 'editor');
-    this._components.editor?.focus?.();
-  }
-
-  /**
-   * `open-record` from a DSL: like a library click, but a `pane` keeps the
-   * phone where the user was (following a link from the rendered page stays
-   * on the rendered page).
-   */
-  async _openRecordFrom(id, hit = null, pane = null) {
-    if (!state.library || !id) return;
-    await this._openRecord(id, hit);
-    if (pane && _isMobile()) state.emit('mobile-goto-pane', pane);
-  }
-
-  /**
-   * `create-document` from a DSL: a new library document titled `title`, named
-   * after it (`suggestApiName`, suffixed until free) — no prompt, so clicking
-   * a `[[Missing Page]]` link creates the page in one tap.
-   */
-  async _createDocument({ title, content = '' } = {}) {
-    if (!state.library) return;
-    const t = String(title ?? '').trim();
-    if (!t) return;
-    let base = suggestApiName(t) || 'page';
-    let apiName = base, n = 2;
-    while (!(await state.library.isApiNameFree(apiName))) apiName = `${base}-${n++}`;
-    const data = emptyData(state.data?.dslType ?? 'markdown', {
-      title: t,
-      version: state.data?.version,
-      extra: { apiName, currentContent: content },
-    });
-    await this._persistNow();
-    const rec = await state.library.create(data);
-    await this._openRecord(rec.id);
-    if (!_isMobile()) this._components.editor?.focus?.();
-  }
-
-  async _removeRecord(id) {
-    if (!state.library) return;
-    const rec = await state.library.get(id);
-    if (!rec) return;
-    const where = rec.fileName ? ` The files on your device (${rec.apiName ? rec.apiName + '-…' : rec.fileName}) are not touched.` : '';
-    if (!confirm(`Delete “${rec.title}” and its history from this app?${where}`)) return;
-    await state.library.remove(id);
-    if (id === state.docId) {
-      state.docId = null;
-      const next = await state.library.resolveCurrent();
-      if (next) await this._openRecord(next.id);
-      else await this._newDocument();
-    }
-    this._components.library?.refresh();
-  }
-
-  async _duplicateRecord(id) {
-    if (!state.library) return;
-    if (id === state.docId) await this._persistNow();
-    const copy = await state.library.duplicate(id);
-    if (copy) await this._openRecord(copy.id);
-  }
-
-  async _renameRecord(id, title) {
-    if (!state.library) return;
-    const t = String(title ?? '').trim();
-    if (!t) return;
-    if (id === state.docId) {
-      state.update({ data: { ...state.data, title: t } });
-      await this._persistNow();
-    } else {
-      await state.library.save(id, { title: t });
-    }
-    this._components.library?.refresh();
+    await state.instance?.persist(this._currentDataObject());
   }
 
   /**
@@ -894,7 +573,7 @@ export class App {
     }
 
     const root = document.getElementById('unifile-app');
-    const VALID = ['library', 'history', 'editor', 'render'];
+    const VALID = ['history', 'editor', 'render'];
 
     // Show a single pane by setting `data-mobile-pane` — CSS displays only that
     // pane.  Revealing the editor from display:none needs a CM6 re-measure (it
@@ -902,12 +581,11 @@ export class App {
     // UI + menus; we just drive the active-pane state here.
     const setPane = (pane) => {
       if (!VALID.includes(pane)) pane = 'editor';
-      if (pane === 'library' && !state.library) pane = 'editor';   // quines have no library
+      if (pane === 'library') pane = 'history';                    // no document list any more
       if (!_isMobile()) { root.removeAttribute('data-mobile-pane'); return; }
       root.setAttribute('data-mobile-pane', pane);
       this._components.paneSwitch?.setActive(pane);
       if (pane === 'editor') requestAnimationFrame(() => this._components.editor?.refresh());
-      if (pane === 'library') this._components.library?.refresh();
     };
 
     // Programmatic pane jumps (segment taps go via the PaneSwitch component,
@@ -919,12 +597,6 @@ export class App {
     // bottom with no JS — no visualViewport pinning needed.
 
     this._bindEditingChrome(root);
-
-    // Desktop: the document list is a collapsible sidebar — reopen it if it
-    // was open last time.
-    let libOpen = false;
-    try { libOpen = localStorage.getItem('uf_library_open') === '1'; } catch { /* private mode */ }
-    if (!_isMobile() && libOpen) this._showLibrary(true);
 
     // Open on the editor; re-assert a valid pane whenever we (re)enter mobile.
     if (_isMobile()) setPane('editor'); else root.removeAttribute('data-mobile-pane');
@@ -963,7 +635,6 @@ export class App {
     vcs.detachedHead = null;                       // one line of history
     const currentContent = data.currentContent ?? vcs.headContent;
     const { meta: fmMeta } = parseGlobalFrontMatter(currentContent);
-    clearDraft();
     state.clearVoiceSelections?.();
     state.update({
       data,
@@ -977,7 +648,7 @@ export class App {
     this._persistedTitle = state.title;
     this._components.editor?.setValue(currentContent);
     state.emit('checkout', { hash: vcs.headHash, content: currentContent });
-    state.emit('document-change', { docId: state.docId });
+    state.emit('document-change', { docId: null });
     state.emit('change');
     this._refreshPersistenceBanner();
   }
@@ -986,8 +657,8 @@ export class App {
   // Persistence signalling — passive markers, no banners:
   //   • unsaved work → the dirty dot + the pending node at the top of the
   //     history list (topbar.js);
-  //   • the device   → the "on device" marker on the save the device file
-  //     carries (state.deviceFile.savedHead) + the status line in the library.
+  //   • the device   → the "on device" marker on the version the last
+  //     backup holds (data.backup.version).
   // ---------------------------------------------------------------------------
 
   /** Kept as a stable hook; there is no banner to render anymore. */
@@ -1051,22 +722,15 @@ export class App {
         e.preventDefault();
         state.emit('save-document');
       }
-      // Ctrl+Shift+S → save as a new major version (A07 → B00)
+      // Ctrl+Shift+S → save to device (the backup)
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
         e.preventDefault();
-        state.emit('save-major');
+        state.emit('save-to-device');
       }
-      // Ctrl+Shift+O → open from device
+      // Ctrl+Shift+O → restore from a file
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'O') {
         e.preventDefault();
         state.emit('open-from-device');
-      }
-      // Ctrl+Shift+L → the library
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'L') {
-        e.preventDefault();
-        const root = document.getElementById('unifile-app');
-        const open = root?.hasAttribute('data-library') || root?.getAttribute('data-mobile-pane') === 'library';
-        state.emit(open ? 'close-library' : 'open-library');
       }
       // Ctrl+Shift+E → export
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'E') {
@@ -1274,18 +938,19 @@ const _isMobile = () => _mql.matches;
 
 /** Single right-pointing chevron — used for divider-to-split in PREVIEW mode.
  *  CSS flips it (scaleX(-1)) when data-mode="editor". */
-/** The device-file link of a library record, as `state.deviceFile` carries it. */
-function _deviceFileOf(rec) {
-  if (!rec) return null;
-  if (!rec.savedAt && !rec.handle && !rec.fileName) return null;
-  return {
-    fileName:  rec.fileName ?? null,
-    savedAt:   rec.savedAt ?? null,
-    savedHead: rec.savedKey ? (rec.savedKey.split(':')[0] || null) : null,
-    saved:     isSavedToDevice(rec),
-    linked:    rec.handle?.kind === 'directory',
-    version:   rec.version ?? null,
-  };
+/** A short notice at the bottom of the screen (saves, backups, restores). */
+function _toast(msg) {
+  let el = document.getElementById('uf-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'uf-toast';
+    el.setAttribute('role', 'status');
+    (document.getElementById('unifile-app') ?? document.body).appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(_toast._t);
+  _toast._t = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
 function _chevronRight() {

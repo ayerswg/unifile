@@ -4,21 +4,24 @@
  * Quine mode:  data lives in <script id="unifile-data" type="application/json">
  *              saving generates a new HTML file and triggers a download.
  *
- * PWA mode:    documents live in IndexedDB — the LIBRARY store (one record per
- *              document, see core/library.js); the legacy single-document
- *              `documents` store is read once for migration.  Device files are
- *              `.unifile.json` written via the File System Access API where it
- *              exists, else the share sheet / a download.
+ * PWA mode:    ONE document per installed instance (core/instance.js), kept
+ *              in IndexedDB's `instances` store under `<app>/<name>`.  Its
+ *              backup is a quine written out of the sandbox (writeFileOut:
+ *              a folder via File System Access, else the share sheet / a
+ *              download).
  */
 
 /* global UNIFILE_MODE */
+import { scriptSafeJson } from './instance.js';
+
 const IS_QUINE = (typeof UNIFILE_MODE !== 'undefined' ? UNIFILE_MODE : 'quine') === 'quine';
 
 const USER_PREFS_KEY = 'unifile_user_prefs';
 const IDB_DB_NAME = 'unifile';
 const IDB_STORE = 'documents';        // legacy: one record per app (pre-library)
-const IDB_LIBRARY = 'library';        // the document library (core/library.js records)
-const IDB_VERSION = 2;
+const IDB_LIBRARY = 'library';        // legacy: the multi-document library (2026-10, retired)
+const IDB_INSTANCES = 'instances';    // one record per instance: `<app>/<name>` (core/instance.js)
+const IDB_VERSION = 3;
 
 // ---------------------------------------------------------------------------
 // HTML template capture (quine mode)
@@ -33,6 +36,25 @@ let _htmlTemplate = null;
  */
 export function captureTemplate() {
   _htmlTemplate = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+}
+
+/**
+ * The quine template, wherever this app runs.  A quine captured its own page
+ * at launch; a PWA carries a copy of its quine build beside app.js
+ * (`quine.html`, precached by the service worker so a backup works offline).
+ * @returns {Promise<string|null>}
+ */
+export async function loadQuineTemplate() {
+  if (_htmlTemplate) return _htmlTemplate;
+  if (IS_QUINE) return null;
+  try {
+    const res = await fetch(new URL('quine.html', document.baseURI));
+    if (!res.ok) return null;
+    _htmlTemplate = await res.text();
+    return _htmlTemplate;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -64,27 +86,29 @@ export function loadEmbeddedData() {
  * @param {string} title – document title
  * @returns {string} full HTML of new quine
  */
-export function generateQuine(newData, renderedPreview, title) {
-  if (!_htmlTemplate) throw new Error('HTML template not captured. Call captureTemplate() first.');
+export function generateQuine(newData, renderedPreview, title, template = _htmlTemplate) {
+  if (!template) throw new Error('HTML template not captured. Call captureTemplate() first.');
 
-  let html = _htmlTemplate;
+  let html = template;
 
-  // Replace the unifile-data script content
+  // Replace the unifile-data script content — `<` escaped, so a document that
+  // contains `</script>` can't end the data block early.  Replacer functions:
+  // a `$&` in the document must never be read as a substitution pattern.
   html = html.replace(
     /(<script[^>]+id="unifile-data"[^>]*>)[\s\S]*?(<\/script>)/,
-    `$1\n${JSON.stringify(newData, null, 2)}\n$2`
+    (_, a, b) => `${a}\n${scriptSafeJson(newData)}\n${b}`
   );
 
   // Replace the no-JS preview
   html = html.replace(
     /(<div[^>]+id="noscript-preview"[^>]*>)[\s\S]*?(<\/div>)/,
-    `$1\n${renderedPreview}\n$2`
+    (_, a, b) => `${a}\n${renderedPreview ?? ''}\n${b}`
   );
 
   // Replace <title>
   html = html.replace(
     /<title>[^<]*<\/title>/,
-    `<title>${escapeHtml(title || 'Unifile')}</title>`
+    () => `<title>${escapeHtml(title || 'Unifile')}</title>`
   );
 
   return html;
@@ -200,6 +224,10 @@ async function openIDB() {
         const lib = db.createObjectStore(IDB_LIBRARY, { keyPath: 'id' });
         lib.createIndex('app', 'app', { unique: false });
       }
+      if (!db.objectStoreNames.contains(IDB_INSTANCES)) {
+        const ins = db.createObjectStore(IDB_INSTANCES, { keyPath: 'id' });
+        ins.createIndex('app', 'app', { unique: false });
+      }
     };
     req.onsuccess = e => {
       _db = e.target.result;
@@ -220,62 +248,23 @@ function _idbReq(req) {
 }
 
 /**
- * The library's IndexedDB store adapter (see core/library.js `Library`).
- * Records are stored whole — including a FileSystemFileHandle, which the
- * structured clone keeps.
+ * The instances' IndexedDB store: one record per document instance,
+ * `{ id: '<app>/<name>', app, name, data, updatedAt, handle }` — `handle` is
+ * the Chromium folder the backups go into (structured-clone keeps it).
+ * On iOS every Home Screen app has its own storage anyway; keying by name is
+ * what keeps instances apart where the origin's storage is shared.
  */
-export function idbLibraryStore() {
-  const tx = async (mode) => (await openIDB()).transaction(IDB_LIBRARY, mode).objectStore(IDB_LIBRARY);
+export function idbInstanceStore() {
+  const tx = async (mode) => (await openIDB()).transaction(IDB_INSTANCES, mode).objectStore(IDB_INSTANCES);
   return {
-    async getAll() { return (await _idbReq((await tx('readonly')).getAll())) ?? []; },
     async get(id)  { return _idbReq((await tx('readonly')).get(id)); },
     async put(rec) { await _idbReq((await tx('readwrite')).put(rec)); },
     async delete(id) { await _idbReq((await tx('readwrite')).delete(id)); },
+    async list(app) {
+      const all = (await _idbReq((await tx('readonly')).getAll())) ?? [];
+      return all.filter(r => !app || r.app === app);
+    },
   };
-}
-
-/**
- * Save unifile data to IndexedDB (PWA mode).
- * @param {string} docId
- * @param {object} data
- */
-export async function saveToIDB(docId, data) {
-  const db = await openIDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
-    tx.objectStore(IDB_STORE).put({ id: docId, data, updatedAt: Date.now() });
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-/**
- * Load unifile data from IndexedDB (PWA mode).
- * @param {string} docId
- * @returns {Promise<object|null>}
- */
-export async function loadFromIDB(docId) {
-  const db = await openIDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readonly');
-    const req = tx.objectStore(IDB_STORE).get(docId);
-    req.onsuccess = () => resolve(req.result?.data ?? null);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/**
- * List all document IDs in IndexedDB.
- * @returns {Promise<string[]>}
- */
-export async function listIDBDocuments() {
-  const db = await openIDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readonly');
-    const req = tx.objectStore(IDB_STORE).getAllKeys();
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -289,15 +278,15 @@ export async function listIDBDocuments() {
 //   • A plain download (everything else).
 // ---------------------------------------------------------------------------
 
-// The device file is the document's text, nothing else: `<name>-<version>.uni`.
-// Older `.unifile.json` files (text + history) still open.
+// The backup is a quine: `<name>-<version>.html` (the app + the whole history).
+// Plain text (`.uni`, `.txt`, `.md`) and older `.unifile.json` files open too.
 const UNIFILE_TYPES = [{
-  description: 'unifile documents',
-  accept: { 'text/plain': ['.uni', '.txt'] },
+  description: 'unifile document (app + history)',
+  accept: { 'text/html': ['.html'] },
 }];
 const UNIFILE_OPEN_TYPES = [{
   description: 'unifile documents',
-  accept: { 'text/plain': ['.uni', '.txt'], 'application/json': ['.json'] },
+  accept: { 'text/html': ['.html', '.htm'], 'text/plain': ['.uni', '.txt', '.md', '.abc', '.mmd'], 'application/json': ['.json'] },
 }];
 
 /** Whether this browser can link a document to a device file (Chromium). */
@@ -306,7 +295,69 @@ export function canLinkDeviceFiles() {
 }
 
 /**
- * Pick where to save a `.unifile.json` (File System Access).  Must run inside
+ * Write a file OUT of the sandbox, by capability (all offline):
+ *   • Chromium: into the folder `handle` (kept by the caller between saves;
+ *     picked here once), else a per-file save picker;
+ *   • iOS / mobile: the share sheet ("Save to Files");
+ *   • else a download.
+ * @returns {Promise<{ result: 'linked'|'picked'|'shared'|'downloaded'|'cancelled'|'failed', fileName: string, handle: FileSystemDirectoryHandle|null, error?: Error }>}
+ */
+export async function writeFileOut({ content, fileName, mime = 'text/html', handle = null, pickerId = 'unifile' }) {
+  if (typeof window !== 'undefined' && (canLinkDeviceFolders() || canLinkDeviceFiles())) {
+    let dir = handle?.kind === 'directory' ? handle : null;
+    if (dir && !(await ensureHandleWritable(dir, { request: true }))) dir = null;
+    let pickerBroken = false;
+    if (!dir && canLinkDeviceFolders()) {
+      try {
+        dir = await pickDirectoryHandle(pickerId);
+        if (!dir) return { result: 'cancelled', fileName, handle: null };
+      } catch (e) {
+        console.warn('[storage] folder picker unavailable:', e);
+        pickerBroken = true;
+      }
+    }
+    if (dir) {
+      try { await writeFileInDirectory(dir, fileName, content); }
+      catch (error) { return { result: 'failed', fileName, handle: null, error }; }
+      return { result: 'linked', fileName, handle: dir };
+    }
+    if (!pickerBroken && canLinkDeviceFiles()) {
+      try {
+        const fh = await pickSaveHandle(fileName);
+        if (!fh) return { result: 'cancelled', fileName, handle: null };
+        await writeHandle(fh, content);
+        return { result: 'picked', fileName: fh.name ?? fileName, handle: null };
+      } catch (e) {
+        console.warn('[storage] save picker unavailable:', e);
+      }
+    }
+  }
+  const result = await shareOrDownloadFile(content, fileName, mime);
+  return { result, fileName, handle: null };
+}
+
+/**
+ * Pick a document file to open: the File System Access picker where it
+ * works, else an `<input type=file>`.  Null when cancelled.
+ * @returns {Promise<{ text: string, fileName: string }|null>}
+ */
+export async function pickTextFile() {
+  if (canLinkDeviceFiles()) {
+    try {
+      const h = await pickOpenHandle();
+      if (!h) return null;
+      return { text: await readHandle(h), fileName: h.name };
+    } catch (e) {
+      console.warn('[storage] open picker unavailable:', e);
+    }
+  }
+  const file = await pickFileInput();
+  if (!file) return null;
+  return { text: await file.text(), fileName: file.name };
+}
+
+/**
+ * Pick where to save a file (File System Access).  Must run inside
  * a user gesture.  Resolves null when the user cancels.
  * @param {string} suggestedName
  * @returns {Promise<FileSystemFileHandle|null>}
@@ -401,7 +452,7 @@ export const saveToFileHandle = writeHandle;
  * fallback where File System Access is missing).  Resolves null on cancel.
  * @returns {Promise<File|null>}
  */
-export function pickFileInput(accept = '.uni,.txt,.json,text/plain,application/json') {
+export function pickFileInput(accept = '.html,.htm,.uni,.txt,.md,.abc,.mmd,.json,text/html,text/plain,application/json') {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -465,9 +516,9 @@ function _draftKey() {
  * @param {string} content   Current editor content
  * @param {string} headHash  Current VCS head hash (to detect stale drafts)
  */
-export function saveDraft(content, headHash) {
+export function saveDraft(content, headHash, extra = {}) {
   try {
-    localStorage.setItem(_draftKey(), JSON.stringify({ content, headHash, savedAt: Date.now() }));
+    localStorage.setItem(_draftKey(), JSON.stringify({ content, headHash, savedAt: Date.now(), ...extra }));
   } catch { /* storage full or unavailable */ }
 }
 

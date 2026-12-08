@@ -2,9 +2,8 @@
  * Export dialog
  *
  * Two categories of export:
- *   1. Quine export  – downloads a new standalone .htm quine file.
- *                      Only available when the document is clean (saved).
- *                      Filename: <title>.<7-char-hash>.htm
+ *   1. The backup    – the app + the whole history in one file,
+ *                      `<name>-<version>.html` (core/doc-instance.js).
  *   2. Format export – converts the current content to the DSL's native
  *                      formats (HTML, PDF, SVG, MIDI, PNG, …).
  *                      Available regardless of dirty state.
@@ -12,7 +11,7 @@
 
 import { state, PANELS } from './state.js';
 import { getDSL } from '../dsl/registry.js';
-import { generateQuine, downloadFile, downloadBlob } from '../core/storage.js';
+import { downloadFile, downloadBlob } from '../core/storage.js';
 import { parseGlobalFrontMatter } from '../core/front-matter.js';
 
 export class ExportDialog {
@@ -33,10 +32,6 @@ export class ExportDialog {
 
   show() {
     const dslId    = state.data?.dslType ?? 'markdown';
-    const isDirty  = state.isDirty;
-    const hash     = state.headHash;
-    const shortH   = hash ? hash.slice(0, 7) : null;
-    const filename = shortH ? quineFilename(state.title, shortH) : null;
 
     let exporters = {};
     try { exporters = getDSL(dslId).exporters ?? {}; } catch {}
@@ -74,30 +69,20 @@ export class ExportDialog {
           <div class="dialog-body">
 
             <div class="export-section">
-              <h3 class="export-section-title">Quine export</h3>
+              <h3 class="export-section-title">App + document (backup)</h3>
               <p class="export-section-desc">
-                Download a fully self-contained copy of this document including all
-                version history. The recipient can open it offline and continue editing.
+                One self-contained file with the app and the whole version history.
+                It opens offline anywhere, and <em>Restore from a file</em> brings it back.
+                Unsaved changes are saved as the next version first.
               </p>
-
-              ${isDirty ? `
-                <div class="export-dirty-notice">
-                  <span class="export-dirty-icon">⚠</span>
-                  You have unsaved changes. Save before exporting so the
-                  filename reflects the exact state of the file.
-                </div>
-              ` : ''}
-
-              <div class="export-option-row ${isDirty ? 'disabled' : ''}">
+              <div class="export-option-row">
                 <div class="export-option-info">
-                  <strong>${escHtml(filename ?? '(save first)')}</strong>
+                  <strong>${escHtml(state.instance?.backupFileName ?? 'document.html')}</strong>
                   <span class="export-option-sub">
                     ${formatCommitCount(state.vcs)} · ${escHtml(dslId)}
                   </span>
                 </div>
-                <button class="btn btn-primary" id="export-quine" ${isDirty || !hash ? 'disabled' : ''}>
-                  Download
-                </button>
+                <button class="btn btn-primary" id="export-quine">Save to device</button>
               </div>
             </div>
 
@@ -141,7 +126,7 @@ export class ExportDialog {
     `;
 
     this.el.style.display = '';
-    this._bindEvents(exporters, filename);
+    this._bindEvents(exporters);
   }
 
   hide() {
@@ -149,7 +134,7 @@ export class ExportDialog {
     this.el.style.display = 'none';
   }
 
-  _bindEvents(exporters, filename) {
+  _bindEvents(exporters) {
     this.el.querySelector('#export-close')?.addEventListener('click', () => state.closePanel());
     this.el.querySelector('#export-cancel')?.addEventListener('click', () => state.closePanel());
     this.el.querySelector('#export-overlay')?.addEventListener('click', e => {
@@ -162,10 +147,10 @@ export class ExportDialog {
       setTimeout(() => this.handlers.print?.(), 100);
     });
 
-    // Quine export (only fires when button is not disabled)
-    this.el.querySelector('#export-quine')?.addEventListener('click', async () => {
-      if (state.isDirty || !state.headHash) return;
-      await this._exportQuine(filename);
+    // The backup = the quine (core/doc-instance.js)
+    this.el.querySelector('#export-quine')?.addEventListener('click', () => {
+      state.closePanel();
+      state.emit('save-to-device');
     });
 
     // Format exports
@@ -175,22 +160,6 @@ export class ExportDialog {
         if (exp) await this._exportFormat(exp, btn);
       });
     });
-  }
-
-  async _exportQuine(filename) {
-    const btn = this.el.querySelector('#export-quine');
-    if (btn) { btn.disabled = true; btn.textContent = 'Generating…'; }
-
-    try {
-      const preview = await this.handlers.renderPreview?.() ?? '';
-      const data    = { ...state.data, ...state.vcs.serialize() };
-      const html    = generateQuine(data, preview, state.title);
-      downloadFile(html, filename, 'text/html');
-    } catch (err) {
-      alert(`Export failed: ${err.message}`);
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Download'; }
-    }
   }
 
   async _exportFormat(exp, btn) {
@@ -225,15 +194,6 @@ export class ExportDialog {
 // ---------------------------------------------------------------------------
 // Filename helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Build the canonical quine filename.
- * Pattern: <slug>.<7-char-hash>.htm
- * Example: my-song.a1b2c3d.htm
- */
-function quineFilename(title, shortHash) {
-  return `${slugify(title)}.${shortHash}.htm`;
-}
 
 /** Convert a document title to a safe, lowercase filename slug. */
 function slugify(str) {

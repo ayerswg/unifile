@@ -1,25 +1,21 @@
 /**
  * Desktop top bar
  *
- *   [‹ documents]  [menu ▾]  [editable title]          [Save A04 ●][▾]
+ *   [menu ▾]  [editable title]          [Save 004 ●][▾]
  *
- *   - ‹ toggles the document list (the sidebar on the left; see library-pane.js)
- *   - Menu       → file-level verbs (new, save, save as major, open from
- *                  device…), help, blame, export, comments, settings
- *   - Save pill  → appears while the device is behind (changes since the last
- *                  save, or never saved); a click writes the NEXT VERSION to
- *                  the device — `<name>-A04.uni` — and snapshots it into
- *                  history (Ctrl+S; Shift-click = a new major, B00).  The ▾
- *                  half opens the history.
- *   - version pill → the saved version (A03); its dropdown is the history —
- *                  the pending node (note + major switch + Save) while there
- *                  is something to save, then every version: click one to
- *                  open the read-only diff against the working text.
+ *   - Menu       → file-level verbs (save, save to device, restore from a
+ *                  file, new document), help, blame, export, comments, settings
+ *   - Save pill  → appears while the text moved since the last version; a
+ *                  click saves the NEXT VERSION (001 … 999) as a snapshot in
+ *                  this app (Ctrl+S).  The ▾ half opens the history.
+ *   - version pill → the latest version (004); its dropdown is the history —
+ *                  the pending node (note + Save) while there is something to
+ *                  save, then every version: click one to open the read-only
+ *                  diff against the working text.  "on device" marks the
+ *                  version the last backup (`<name>-004.html`) holds.
  *
- * There is ONE save — to the device — and ONE linear line of history (no
- * branches, no detached head): each version is a snapshot, a restore brings
- * an old text back as an unsaved change.  The history list is also mounted
- * into the phone's history pane (mountCommitLog).
+ * ONE document per app instance, ONE linear line of history (core/instance.js).
+ * The history list is also mounted into the phone's history pane (mountCommitLog).
  */
 
 import { state, PANELS } from './state.js';
@@ -29,7 +25,6 @@ function dslActions(dslId) {
   try { return getDSL(dslId)?.actions ?? []; } catch { return []; }
 }
 import { shortHash } from '../core/hash.js';
-import { nextVersion } from '../core/library.js';
 import { showArchivedCommentsModal } from './comments.js';
 import { listDSLs, getDSL, commentTokensFor } from '../dsl/registry.js';
 import { formatShortcut } from '../core/keys.js';
@@ -56,7 +51,7 @@ export class TopBar {
     // Refresh the mobile commit-log pane's selected-commit highlight as the diff
     // selection changes (diff-change doesn't emit the generic 'change' event).
     this._unsub.push(state.on('diff-change', () => this._refreshCommitLog()));
-    // The device pill + the "on device" marker follow the device-file link.
+    // The version pill + the "on device" marker follow saves and backups.
     this._unsub.push(state.on('device-change', () => this.render()));
 
     this.render();
@@ -72,22 +67,18 @@ export class TopBar {
 
   render() {
     const needsSave = state.needsSave;
-    const version = state.data?.savedVersion ?? null;
+    const version = state.latestVersion;
     const next = state.nextSaveVersion;
-    const dev = state.deviceFile;
+    const bk = state.backup;
     const saveTitle = next
-      ? `Save ${next} to the device${dev?.linked ? ' (into its folder)' : ''} — ${formatShortcut('Mod-s')} · Shift-click = new major version`
-      : 'Version limit reached (Z99)';
+      ? `Save version ${next} — ${formatShortcut('Mod-s')}`
+      : 'Version limit reached (999)';
     const versionTitle = version
-      ? `Saved as ${dev?.fileName ?? version}${dev?.savedAt ? ' ' + formatRelative(dev.savedAt) : ''} — history`
-      : 'Not saved to the device yet — history';
+      ? `Version ${version}${bk.onDevice ? ` · on device: ${bk.onDevice}` : ' · not backed up to the device yet'} — history`
+      : 'No versions yet — history';
 
     this.el.innerHTML = `
       <div class="topbar">
-        ${state.library ? `
-        <button class="tb-library" id="tb-library" title="Documents (${formatShortcut('Mod-Shift-l')})" aria-label="Documents">
-          ${iconBack()}
-        </button>` : ''}
         <button class="tb-hamburger${this._dslMenuOpen ? ' active' : ''}" id="tb-dsl-menu-toggle"
           title="Menu" aria-label="Menu">
           ${iconHamburger()}
@@ -106,7 +97,7 @@ export class TopBar {
               <button class="vcs-pill commit-pill dirty commit-action-pill" id="tb-commit-action"
                 title="${escHtml(saveTitle)}">
                 <span class="vcs-pill-text">Save${next ? ` <span class="vcs-pill-mono">${escHtml(next)}</span>` : ''}</span>
-                <span class="dirty-dot" title="Not saved to the device">●</span>
+                <span class="dirty-dot" title="Changed since the last version">●</span>
               </button>
               <button class="vcs-pill commit-pill dirty commit-caret-pill" id="tb-commit-toggle"
                 title="History">
@@ -192,42 +183,47 @@ export class TopBar {
       // Typing a note must not close the desktop dropdown.
       msg.addEventListener('click', (e) => e.stopPropagation());
     }
-    const major = root.querySelector('.clp-major');
-    const next = root.querySelector('.clp-next');
-    if (major && next) {
-      major.addEventListener('change', () => {
-        next.textContent = nextVersion(state.data?.savedVersion ?? null, { major: major.checked }) ?? '—';
-      });
-    }
     root.querySelector('.clp-commit')?.addEventListener('click', (e) => { e.stopPropagation(); this._savePending(root); });
+    root.querySelector('.clp-backup')?.addEventListener('click', (e) => { e.stopPropagation(); state.emit('save-to-device'); });
     root.querySelector('.commit-log-pending')?.addEventListener('click', (e) => e.stopPropagation());
   }
 
   /**
-   * The pending node shown at the top of the history while the device is
-   * behind.  Styled distinctly from real versions (a hollow, dashed node), it
-   * carries an optional note, the version the save will write (with a switch
-   * to make it a new major) and the Save button — so a save is composed right
-   * where it will land.
+   * The pending node at the top of the history while the text moved since
+   * the last version (a hollow, dashed node): an optional note and Save — a
+   * version is composed right where it will land.  Without changes, and when
+   * the device backup is behind the latest version, a quiet row offers the
+   * backup instead.
    */
   _renderPendingNode() {
-    if (!state.needsSave) return '';
-    const cur = state.data?.savedVersion ?? null;
-    const minor = state.nextSaveVersion, major = state.nextMajorVersion;
-    const label = !cur ? 'Never saved to the device'
-      : state.isDirty ? `Changed since ${escHtml(cur)}` : `${escHtml(cur)} not on the device`;
+    const bk = state.backup;
+    if (!state.needsSave) {
+      if (!bk.latest || !bk.behind || state.instance?.isQuine) return '';
+      return `
+      <div class="commit-log-pending clp-backup-row" aria-label="Not backed up">
+        <div class="clp-graph"><span class="clp-node"></span></div>
+        <div class="clp-body">
+          <div class="clp-label">${bk.onDevice ? `The device has ${escHtml(bk.onDevice)}` : 'Not backed up to the device yet'}</div>
+          <div class="clp-row">
+            <span class="clp-version"><b>${escHtml(state.instance?.backupFileName ?? '')}</b></span>
+            <button class="clp-backup" type="button">Save to device</button>
+          </div>
+        </div>
+      </div>`;
+    }
+    const cur = bk.latest;
+    const next = state.nextSaveVersion;
+    const label = !cur ? 'Not saved yet' : `Changed since ${escHtml(cur)}`;
     return `
-      <div class="commit-log-pending" aria-label="Not saved to the device">
+      <div class="commit-log-pending" aria-label="Unsaved changes">
         <div class="clp-graph"><span class="clp-node"></span></div>
         <div class="clp-body">
           <div class="clp-label">${label}</div>
           <textarea class="clp-msg" rows="1" autocomplete="off"
             placeholder="Note on this version (optional)"></textarea>
           <div class="clp-row">
-            <span class="clp-version">Save as <b class="clp-next">${escHtml(minor ?? '—')}</b></span>
-            ${major ? `<label class="clp-major-label" title="Start a new major version (${escHtml(major)})">
-              <input type="checkbox" class="clp-major"> major</label>` : ''}
-            <button class="clp-commit" type="button"${minor ? '' : ' disabled'}>Save</button>
+            <span class="clp-version">Save as <b class="clp-next">${escHtml(next ?? '—')}</b></span>
+            <button class="clp-commit" type="button"${next ? '' : ' disabled'}>Save</button>
           </div>
         </div>
       </div>`;
@@ -236,9 +232,8 @@ export class TopBar {
   _savePending(root) {
     if (this._saving || !state.needsSave || !this.handlers?.onSave) return;
     const message = root?.querySelector('.clp-msg')?.value.trim() || '';
-    const major   = !!root?.querySelector('.clp-major')?.checked;
     this._saving = true;
-    Promise.resolve(this.handlers.onSave({ message, major }))
+    Promise.resolve(this.handlers.onSave({ message }))
       .catch(err => console.warn('[history] save failed:', err?.message))
       .finally(() => { this._saving = false; this._refreshCommitLog(); });
   }
@@ -261,34 +256,30 @@ export class TopBar {
   _renderDslMenuList() {
     const hasCommits = (state.vcs?.log()?.length ?? 0) > 0;
     const next = state.nextSaveVersion;
-    const major = state.nextMajorVersion;
+    const isQuine = !!state.instance?.isQuine;
     const activeDslId = state.activeDslId ?? state.data?.dslType ?? 'markdown';
     const dslName = DSL_HELP[activeDslId]?.name ?? activeDslId;
     const commentTokens = commentTokensFor(activeDslId, state.data?.dslType);
     return `
       <ul class="tools-menu-list">
-        <li class="tools-menu-item" id="tb-new-doc" title="${state.library ? 'A new, empty document in the library' : 'Discard this document and start a new one'}">
-          ${iconNewDoc()} New document
-        </li>
-        ${state.library ? `
-        <li class="tools-menu-item" id="tb-library-item" title="The documents of this app (${kbd('Mod-Shift-l')})">
-          ${iconLibrary()} Documents…
-          <kbd>${kbd('Mod-Shift-l')}</kbd>
-        </li>` : ''}
-        <li class="tools-menu-sep" role="separator"></li>
         <li class="tools-menu-item${state.needsSave && next ? '' : ' disabled'}" id="tb-save"
-          title="Write the text to the device as ${escHtml(next ? `<name>-${next}.uni` : '…')} and keep the snapshot in history (${kbd('Mod-s')})">
+          title="${isQuine ? 'Save the next version and write this file' : 'Save the next version in this app'} (${kbd('Mod-s')})">
           ${iconCommit()} Save${next ? ` <span class="tools-menu-ver">${escHtml(next)}</span>` : ''}
           <kbd>${kbd('Mod-s')}</kbd>
         </li>
-        <li class="tools-menu-item${major ? '' : ' disabled'}" id="tb-save-major"
-          title="Start a new major version: the next save is ${escHtml(major ?? '—')} (${kbd('Mod-Shift-s')})">
-          ${iconCommit()} Save as new major${major ? ` <span class="tools-menu-ver">${escHtml(major)}</span>` : ''}
+        ${isQuine ? '' : `
+        <li class="tools-menu-item" id="tb-save-device"
+          title="Write ${escHtml(state.instance?.backupFileName ?? 'a backup')} — the app and the whole history in one file (${kbd('Mod-Shift-s')})">
+          ${iconExport()} Save to device…
           <kbd>${kbd('Mod-Shift-s')}</kbd>
-        </li>
-        <li class="tools-menu-item" id="tb-open-device" title="Open a <name>-<version>.uni from the device (${kbd('Mod-Shift-o')})">
-          ${iconImport()} Open from device…
+        </li>`}
+        <li class="tools-menu-item" id="tb-open-device" title="Restore from a backup (.html) or open a text file (${kbd('Mod-Shift-o')})">
+          ${iconImport()} Restore from a file…
           <kbd>${kbd('Mod-Shift-o')}</kbd>
+        </li>
+        <li class="tools-menu-sep" role="separator"></li>
+        <li class="tools-menu-item" id="tb-new-doc" title="${isQuine ? 'Download a fresh copy of this app for a new document' : 'Every document is its own app: name and install a new one'}">
+          ${iconNewDoc()} New document…
         </li>
         <li class="tools-menu-sep" role="separator"></li>
         <li class="tools-menu-item" id="tb-dsl-help" title="Syntax reference for ${escHtml(dslName)}">
@@ -344,9 +335,10 @@ export class TopBar {
 
     // Device marker: the version the device file carries (the last save) —
     // changed-since shows on the pending node above.
-    const dev = state.deviceFile;
-    const exportedHash = dev?.savedHead ?? null;
-    const exportedWhen = dev?.savedAt ? formatRelative(dev.savedAt) : '';
+    const bk = state.data?.backup ?? null;
+    const onDevice = state.backup.onDevice;
+    const exportedHash = onDevice ? (log.find(c => c.tag === onDevice)?.hash ?? null) : null;
+    const exportedWhen = bk?.at ? formatRelative(bk.at) : '';
 
     // While a diff is open, mark the commit currently selected as its RIGHT
     // (source) side so the commit-log pane shows what's being compared/merged.
@@ -361,7 +353,7 @@ export class TopBar {
             <div class="dd-commit-meta">
               ${c.tag ? `<span class="dd-commit-tag">${escHtml(c.tag)}</span>` : `<span class="dd-commit-hash">${shortHash(c.hash)}</span>`}
               ${c.hash === exportedHash
-                ? `<span class="dd-commit-exported" title="On the device${dev?.fileName ? ' as ' + escHtml(dev.fileName) : ''}${exportedWhen ? ' (' + escHtml(exportedWhen) + ')' : ''}${dev?.saved ? '' : ' — changed since'}">${_iconExported()} on device</span>`
+                ? `<span class="dd-commit-exported" title="On the device${bk?.fileName ? ' as ' + escHtml(bk.fileName) : ''}${exportedWhen ? ' (' + escHtml(exportedWhen) + ')' : ''}">${_iconExported()} on device</span>`
                 : ''}
               <span class="dd-commit-date">${formatRelative(c.timestamp)}</span>
             </div>
@@ -393,19 +385,11 @@ export class TopBar {
       });
     }
 
-    // Save — the primary part of the split pill while the device is behind:
-    // the next version to the device (Shift-click = a new major version).
+    // Save — the primary part of the split pill while the text moved.
     const commitActionBtn = this.el.querySelector('#tb-commit-action');
     if (commitActionBtn) {
-      commitActionBtn.addEventListener('click', (e) => {
-        state.emit(e.shiftKey ? 'save-major' : 'save-document');
-      });
+      commitActionBtn.addEventListener('click', () => state.emit('save-document'));
     }
-    // The document list (a collapsible sidebar on desktop)
-    this.el.querySelector('#tb-library')?.addEventListener('click', () => {
-      const open = document.getElementById('unifile-app')?.hasAttribute('data-library');
-      state.emit(open ? 'close-library' : 'open-library');
-    });
 
     // DSL menu toggle (far-left icon button)
     const dslMenuBtn = this.el.querySelector('#tb-dsl-menu-toggle');
@@ -469,9 +453,8 @@ export class TopBar {
       fn();
     });
     item('#tb-new-doc',      () => state.emit('new-document'));
-    item('#tb-library-item', () => state.emit('open-library'));
     item('#tb-save',         () => state.emit('save-document'));
-    item('#tb-save-major',   () => state.emit('save-major'));
+    item('#tb-save-device',  () => state.emit('save-to-device'));
     item('#tb-open-device',  () => state.emit('open-from-device'));
 
     // DSL help modal — uses active section DSL or document default

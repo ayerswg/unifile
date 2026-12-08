@@ -30,6 +30,7 @@ import { momentsFromTiming, parseErrmsg } from '../core/abc-timing.js';
 import { midiFileFromTiming } from '../core/midi-file.js';
 import { PianoSampler } from '../core/abc-sampler.js';
 import PIANO_FONT from '../assets/piano-soundfont.js';
+import { EXAMPLE as EXAMPLE_TEXT } from '../examples/abcjs.js';
 
 // ---------------------------------------------------------------------------
 // Simple ABC Notation stream language for CodeMirror 6
@@ -2831,5 +2832,7 @@ const abcjsDSL = {
 
 };
 
+// What a fresh instance opens with (core/doc-instance.js).
+abcjsDSL.example = EXAMPLE_TEXT;
 registerDSL(abcjsDSL);
 export default abcjsDSL;

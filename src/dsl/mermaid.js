@@ -37,6 +37,7 @@ import { loadFaIconSets } from './mermaid-icons.js';
 import { findFaRefs, lookupFaIcon, faIconNames } from '../core/fa-icons.js';
 import { tokenizeLine, createState, copyState, collectSymbols, diagramTypeOf, KEYWORDS, DIRECTIONS,
          FLOW_LINKS, SEQUENCE_ARROWS, CLASS_RELATIONS, ER_RELATIONS } from '../core/mermaid-syntax.js';
+import { EXAMPLE as EXAMPLE_TEXT } from '../examples/mermaid.js';
 
 // ---------------------------------------------------------------------------
 // Mermaid stream language for CodeMirror 6
@@ -840,5 +841,7 @@ const mermaidDSL = {
   }
 };
 
+// What a fresh instance opens with (core/doc-instance.js).
+mermaidDSL.example = EXAMPLE_TEXT;
 registerDSL(mermaidDSL);
 export default mermaidDSL;

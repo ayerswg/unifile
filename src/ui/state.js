@@ -6,7 +6,6 @@
  */
 
 import { shortHash } from '../core/hash.js';
-import { nextVersion } from '../core/library.js';
 
 // ---------------------------------------------------------------------------
 // Event bus
@@ -101,22 +100,16 @@ class AppState extends EventBus {
     /** @type {{ message: string, tag?: string }|null} Draft carried into the commit dialog */
     this.pendingCommit = null;
 
-    /** @type {import('../core/library.js').Library|null} The document library (PWA; null in a quine) */
-    this.library = null;
-
-    /** @type {string|null} The open document's library record id (PWA) */
-    this.docId = null;
-
     /**
-     * The open document's device-file link, mirrored from its library record:
-     * `fileName` (what it was written as), `savedAt`, `savedHead` (the head
-     * commit that write carried), `version` (the last version written) and
-     * `saved` (the current state IS what the device holds); `linked` = a
-     * folder is kept, later saves land in it silently.  Null until the
-     * document has been written out once.
-     * @type {{ fileName: string|null, savedAt: number|null, savedHead: string|null, saved: boolean, linked: boolean, version: string|null }|null}
+     * The one document this app instance holds and its file-level verbs —
+     * Save a version, back up to the device, restore, new (core/doc-instance.js).
+     * @type {import('../core/doc-instance.js').DocInstance|null}
      */
-    this.deviceFile = null;
+    this.instance = null;
+
+    /** Kept null: there is no multi-document library any more ({notes} reads it). */
+    this.library = null;
+    this.docId = null;
 
     /** @type {boolean} Whether the DSL libs are ready */
     this.dslReady = false;
@@ -195,28 +188,24 @@ class AppState extends EventBus {
     return false;
   }
 
-  /**
-   * Whether a Save has something to write: the text moved since the last
-   * save, the document was never saved, or the device copy is behind (a
-   * title change, a record that lost its device state).  There is ONE save —
-   * to the device — so this is the dirty dot, the Save pill and the pending
-   * node's one condition.
-   */
+  /** Whether Save has something to do: the text moved since the last version (the dirty dot, the Save pill). */
   get needsSave() {
-    if (this.isDirty) return true;
-    if (!this.data?.savedVersion) return true;
-    return this.deviceFile ? !this.deviceFile.saved : false;
+    return this.instance ? this.instance.needsSave : this.isDirty;
   }
 
-  /** The version the next Save writes ('A00' first; null once the scheme is exhausted). */
+  /** The latest saved version ('004'), null before the first. */
+  get latestVersion() {
+    return this.instance?.latest ?? null;
+  }
+
+  /** What the next Save is called ('001' first; null at the 999 cap). */
   get nextSaveVersion() {
-    return nextVersion(this.data?.savedVersion ?? null);
+    return this.instance ? this.instance.nextVersion : null;
   }
 
-  /** The version a "new major" save writes (A07 → B00); null before the first save or past Z. */
-  get nextMajorVersion() {
-    const cur = this.data?.savedVersion ?? null;
-    return cur ? nextVersion(cur, { major: true }) : null;
+  /** `{ latest, onDevice, behind }` — which version the device backup holds. */
+  get backup() {
+    return this.instance?.backup ?? { latest: null, onDevice: null, behind: false };
   }
 
   get title() {

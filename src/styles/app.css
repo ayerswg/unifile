@@ -853,7 +853,6 @@ details[open] > .plugin-ext-summary::before { transform: rotate(90deg); }
   user-select: none;
 }
 .tb-library:hover { color: var(--text); border-color: var(--border); background: var(--bg-surface); }
-#unifile-app[data-library] .tb-library { color: var(--accent); }
 /* Split commit pill — left action part (shown when dirty).
    Placed after .vcs-pill.dirty to win the border-color cascade. */
 .vcs-pill.commit-action-pill {
@@ -1013,121 +1012,15 @@ details[open] > .plugin-ext-summary::before { transform: rotate(90deg); }
    history lives in the topbar dropdown instead). */
 #uf-commit-log { display: none; }
 
-/* ==============================================================
-   THE DOCUMENT LIBRARY (library-pane.js)
-   Phone: the `library` pane (left circle = back arrow).  Desktop: a
-   COLLAPSIBLE SIDEBAR on the left of #uf-main (`#unifile-app[data-library]`)
-   — a panel, not a drawer: it stays open while you work and pushes the
-   editor/preview over (padding on #uf-main, so both split orientations keep
-   their layout).  Quines: empty.  `:not([data-mobile-pane])` = desktop only;
-   the phone's pane rules below take over on small screens.
-   ============================================================== */
-#uf-library { display: none; }
-#unifile-app[data-library]:not([data-mobile-pane]) #uf-main { padding-left: var(--uf-library-w, 300px); }
-#unifile-app[data-library]:not([data-mobile-pane]) #uf-library {
-  display: flex;
-  flex-direction: column;
-  position: absolute;
-  top: 0; bottom: 0; left: 0;
-  width: var(--uf-library-w, 300px);
-  z-index: 30;
-  background: var(--bg);
-  border-right: 1px solid var(--border);
-  overflow: hidden;
+/* A short notice (saves, backups, restores) — core/doc-instance.js toasts. */
+#uf-toast {
+  position: absolute; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+  max-width: min(90vw, 520px); padding: 8px 14px; border-radius: 8px;
+  background: var(--text); color: var(--bg); font: 13px/1.4 var(--font-ui);
+  transition: opacity .2s, transform .2s; z-index: 200; text-align: center;
 }
-
-.lib { display: flex; flex-direction: column; min-height: 0; flex: 1; font-family: var(--font-ui); }
-.lib-head {
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.lib-back {
-  width: 34px; height: 34px; border-radius: 999px; border: none; padding: 0;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--bg-surface); color: var(--text-sub); cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.lib-back svg { width: 18px; height: 18px; }
-.lib-title { flex: 1; min-width: 0; font-weight: 600; font-size: 15px; color: var(--text); display: flex; align-items: center; gap: 8px; }
-.lib-mark { font-family: var(--font-mono); color: var(--text-sub); white-space: pre; font-weight: 500; }
-.lib-new {
-  border: 1px solid var(--accent); background: var(--accent); color: var(--bg);
-  border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
-  font-family: var(--font-ui);
-}
-.lib-new:active { filter: brightness(.92); }
-.lib-search {
-  position: relative; display: flex; align-items: center; flex-shrink: 0;
-  margin: 0 10px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg);
-}
-.lib-search:focus-within { border-color: var(--accent); }
-.lib-search-icon { display: flex; padding: 0 0 0 9px; color: var(--text-muted); }
-.lib-search-icon svg { width: 14px; height: 14px; }
-.lib-search-input {
-  flex: 1; min-width: 0; border: none; background: none; outline: none;
-  font-family: var(--font-ui); font-size: 16px; color: var(--text); padding: 7px 8px;
-  -webkit-appearance: none; appearance: none;
-}
-.lib-search-input::-webkit-search-cancel-button { display: none; }
-.lib-search-input::placeholder { color: var(--text-muted); }
-.lib-search-clear {
-  display: none; border: none; background: none; color: var(--text-muted); font-size: 18px; line-height: 1;
-  padding: 0 10px; cursor: pointer; align-self: stretch;
-}
-.lib-search.has-query .lib-search-clear { display: block; }
-.lib-search-clear:hover { color: var(--text); }
-.lib-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
-.lib-item { position: relative; display: flex; align-items: stretch; border-bottom: 1px solid var(--border); }
-.lib-item.current { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
-.lib-open {
-  flex: 1; min-width: 0; text-align: left; background: none; border: none; color: inherit;
-  padding: 10px 6px 10px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 3px;
-  font-family: var(--font-ui); -webkit-tap-highlight-color: transparent;
-}
-.lib-open:active { background: var(--bg-surface); }
-.lib-item-title { font-size: 15px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
-.lib-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 999px; background: var(--pending); }
-.lib-item-excerpt { font-size: 13px; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
-.lib-item-meta { display: flex; flex-wrap: wrap; gap: 5px; font-size: 11px; color: var(--text-muted); }
-.lib-file { font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-file.saved { color: var(--success); }
-.lib-file.stale { color: var(--warning); }
-.lib-file.none  { color: var(--text-muted); font-style: italic; }
-/* Search hits: the line around each match under its document, match marked. */
-.lib-item { flex-wrap: wrap; }
-.lib-hits { list-style: none; margin: 0; padding: 0 0 6px; flex: 1 1 100%; }
-.lib-hit {
-  display: flex; gap: 8px; align-items: baseline; padding: 3px 14px 3px 22px; cursor: pointer;
-  font-family: var(--font-mono); font-size: 12px; color: var(--text-sub); line-height: 1.4;
-}
-.lib-hit:hover, .lib-hit:focus-visible { background: var(--bg-surface); color: var(--text); outline: none; }
-.lib-hit-line { flex: 0 0 auto; min-width: 2ch; text-align: right; color: var(--text-muted); font-size: 11px; }
-.lib-hit-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-hit mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--text); border-radius: 2px; padding: 0 1px; }
-.lib-more {
-  flex: 0 0 44px; border: none; background: none; color: var(--text-muted); font-size: 20px;
-  cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.lib-more:hover, .lib-more[aria-expanded="true"] { color: var(--text); }
-.lib-item-menu {
-  position: absolute; right: 10px; top: 42px; z-index: 5;
-  display: flex; flex-direction: column; min-width: 160px;
-  background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 4px 0;
-}
-.lib-item-menu button {
-  text-align: left; background: none; border: none; color: var(--text); font-size: 13px;
-  padding: 8px 14px; cursor: pointer; font-family: var(--font-ui);
-}
-.lib-item-menu button:hover { background: var(--bg-surface); }
-.lib-item-menu button.danger { color: var(--error, #e5484d); }
-.lib-empty { padding: 24px 14px; color: var(--text-muted); font-style: italic; font-size: 13px; }
-.lib-foot { flex-shrink: 0; padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); }
-.lib-link { background: none; border: none; color: var(--accent); font-size: 13px; cursor: pointer; padding: 4px 0; font-family: var(--font-ui); }
-.lib-note { margin: 6px 0 0; font-size: 11px; line-height: 1.45; color: var(--text-muted); }
-.lib-note code { font-family: var(--font-mono); font-size: 10.5px; }
+#uf-toast.show { opacity: .94; transform: translate(-50%, 0); }
 
 /* ==============================================================
    MOBILE — SINGLE-PANE + SWITCHER (phone-width portrait, or landscape phone)
@@ -1148,7 +1041,6 @@ details[open] > .plugin-ext-summary::before { transform: rotate(90deg); }
 
   /* All three panes share the same box; only the active one is displayed.  The
      !important overrides the inline display the desktop view-mode logic sets. */
-  #uf-library,
   #uf-commit-log,
   #uf-editor-wrap,
   #uf-preview-wrap {
@@ -1157,17 +1049,11 @@ details[open] > .plugin-ext-summary::before { transform: rotate(90deg); }
     width: 100%;
     min-width: 0;
   }
-  #unifile-app[data-mobile-pane="library"] #uf-library,
   #unifile-app[data-mobile-pane="history"] #uf-commit-log,
   #unifile-app[data-mobile-pane="editor"] #uf-editor-wrap,
   #unifile-app[data-mobile-pane="render"] #uf-preview-wrap {
     display: flex !important;
   }
-  #uf-library {
-    position: static; flex-direction: column; border: none; box-shadow: none; animation: none;
-    overflow: hidden; background: var(--bg);
-  }
-  #uf-library .lib-back { display: none; }     /* the top bar's circle is the way back */
   #uf-commit-log {
     flex-direction: column;
     overflow-y: auto;
@@ -2775,8 +2661,7 @@ details[open] > .plugin-ext-summary::before { transform: rotate(90deg); }
 #unifile-app[data-diff] #uf-editor-wrap,
 #unifile-app[data-diff] #uf-preview-wrap,
 #unifile-app[data-diff] #uf-divider,
-#unifile-app[data-diff] #uf-commit-log,
-#unifile-app[data-diff] #uf-library { display: none !important; }
+#unifile-app[data-diff] #uf-commit-log { display: none !important; }
 
 /* Bottom bar swaps to the diff picker. */
 #unifile-app[data-diff] #uf-diff-bar { display: block; }

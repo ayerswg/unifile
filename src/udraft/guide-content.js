@@ -305,27 +305,19 @@ commented text keeps a soft highlight — tap it to read the thread, reply or
 (tap one to jump to it). Comments follow the text as you edit and are saved
 with the document.
 
-## Documents and history
+## One plan, its versions, and your device
 
-The **‹** button at the top left lists every plan you have drafted in
-{draft}, each one exactly as you left it — tap to open, **+ New** to start
-another, **⋯** on a row to rename, duplicate or delete. What you type is
-remembered on the device as you type it, so switching plans never loses
-anything.
+Each {draft} app holds **one plan**, named after it: open {draft} on the web,
+name the plan (\`lake-house\`), install that page, and the Home Screen icon
+is called **lake-house**. **⋯ → New document** opens the naming page for
+another plan. A new plan opens with an **example** house to explore.
 
-The list's **search bar** searches plan names *and* their text, showing
-the matching lines under each plan — tap one to open the plan on that line.
-
-**Save** (⋯ menu → Save, or from the **History** sheet, where a note is
-optional) writes the plan's text to your device as a file — just the DSL
-text — and keeps the same snapshot in the plan's history. Every save is a
-new file: \`name-A00.uni\`, \`name-A01.uni\`… The **name** is asked for
-once, when the plan is created, and never changes (the title at the top is
-separate); the version counts up by itself, and **Save as new major** turns
-\`A07\` into \`B00\`. On desktop Chrome and Edge you pick the folder once
-and later versions land in it silently; on iPhone and iPad the share sheet
-offers Files; elsewhere the file downloads. Tap any version in History to
+**Save** keeps a numbered **version** inside the app — \`001\`, \`002\` … up
+to \`999\` (a note is optional, from History). Tap any version in History to
 **restore** it — the old text comes back as the current, unsaved state.
-**Open from device** brings a \`.uni\` back (name and version from the
-file name). Everything is offline; nothing leaves your device.
+**Save to device** writes a backup, \`lake-house-007.html\`: {draft} itself and
+the whole history in one file that opens in any browser, offline (on an
+iPhone the share sheet offers Files). **Restore from a file…** reads one back.
+On an iPhone, deleting the Home Screen icon deletes its plan — keep a backup.
+Everything is offline; nothing leaves your device.
 `;

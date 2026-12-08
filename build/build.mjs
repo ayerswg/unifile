@@ -245,7 +245,7 @@ function makeInitialData(defaultDslType = DEFAULT_DSL_TYPE) {
  * @param {string[]} plugins  DSL modules bundled into this build (used to decide
  *                            which esbuild source transforms to apply).
  */
-function buildOptions(entryPoint, unifileMode, plugins) {
+function buildOptions(entryPoint, unifileMode, plugins, pwaDir = null) {
   const esPlugins = [];
   if (plugins.includes('abcjs'))   esPlugins.push(abc2svgExportPlugin);
 
@@ -268,7 +268,10 @@ function buildOptions(entryPoint, unifileMode, plugins) {
       'UNIFILE_BUILT': JSON.stringify(APP_BUILT),
       'UNIFILE_COMMIT': JSON.stringify(APP_COMMIT.hash),
       'UNIFILE_COMMIT_AT': JSON.stringify(APP_COMMIT.at),
-      'UNIFILE_CHANNEL': JSON.stringify(APP_CHANNEL)
+      'UNIFILE_CHANNEL': JSON.stringify(APP_CHANNEL),
+      // The PWA's folder name (`pwa-<abbrev>`): an instance's URL is
+      // `<…>/pwa-<abbrev>/<name>/` (core/instance.js parseInstancePath).
+      'UNIFILE_PWA_DIR': JSON.stringify(pwaDir)
     },
     logOverride: { 'indirect-require': 'silent' },
     plugins: esPlugins,
@@ -301,7 +304,7 @@ async function buildQuine(meta, outName, tag) {
   const entryPath = meta.entry ? join(SRC, meta.entry) : await generateEntry(plugins, 'quine', tag);
 
   const [jsResult, css] = await Promise.all([
-    esbuild.build({ ...buildOptions(entryPath, 'quine', plugins), write: false }),
+    esbuild.build({ ...buildOptions(entryPath, 'quine', plugins, `pwa-${meta.abbrev}`), write: false }),
     bundleCSS(meta.css)
   ]);
   if (!meta.entry) await unlink(entryPath).catch(() => {});
@@ -329,6 +332,7 @@ async function buildQuine(meta, outName, tag) {
   const gzKB   = Math.round(bundleGz.length  / 1024);   // base64 size
   const totalKB = Math.round(html.length     / 1024);
   console.log(`  ✓ ${outPath}  (${totalKB} KB total; bundle ${rawKB}→${gzKB} KB gzip+b64)`);
+  return html;
 }
 
 function _escHtml(str) {
@@ -349,7 +353,7 @@ function _escHtml(str) {
  * independent — each updates itself without disturbing the others.
  *   • --dsl=abc → dist/pwa-abc/     cache prefix "unifile-abc"
  */
-async function buildPWA(plugins, meta, tag) {
+async function buildPWA(plugins, meta, tag, quineHtml) {
   const dirName     = `pwa-${meta.abbrev}`;
   const cachePrefix = `unifile-${meta.abbrev}`;
   const appLabel    = meta.label || '{unifile}';
@@ -361,7 +365,7 @@ async function buildPWA(plugins, meta, tag) {
   const entryPath = meta.entry ? join(SRC, meta.entry) : await generateEntry(plugins, 'pwa', tag);
 
   const [jsResult, css] = await Promise.all([
-    esbuild.build({ ...buildOptions(entryPath, 'pwa', plugins), write: false }),
+    esbuild.build({ ...buildOptions(entryPath, 'pwa', plugins, dirName), write: false }),
     bundleCSS(meta.css)
   ]);
   if (!meta.entry) await unlink(entryPath).catch(() => {});
@@ -379,16 +383,20 @@ async function buildPWA(plugins, meta, tag) {
   const manifestJson = JSON.parse(manifestRaw);
   manifestJson.name = appLabel;
   manifestJson.short_name = appLabel;
+  // The manifest is served at `<name>/manifest.json` (an instance's own — the
+  // service worker renames it after the document; `_redirects` serves this
+  // file there before the worker runs), so the icons sit one folder up.
   manifestJson.icons = [
-    { src: './icon-192.png',          sizes: '192x192', type: 'image/png', purpose: 'any' },
-    { src: './icon-512.png',          sizes: '512x512', type: 'image/png', purpose: 'any' },
-    { src: './icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    { src: '../icon-192.png',          sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '../icon-512.png',          sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '../icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ];
   const manifest = JSON.stringify(manifestJson, null, 2) + '\n';
   const pwaHtml = pwaHtmlRaw
     .replace(/<title>[^<]*<\/title>/, () => `<title>${_escHtml(appLabel)}</title>`)
     .replace(/(apple-mobile-web-app-title"\s+content=")[^"]*"/, (_, p) => `${p}${_escHtml(appLabel)}"`)
-    .replace(/"dslType":\s*"[^"]*"/, () => `"dslType": ${JSON.stringify(meta.defaultDslType)}`);
+    .replace(/"dslType":\s*"[^"]*"/, () => `"dslType": ${JSON.stringify(meta.defaultDslType)}`)
+    .replace(/'UNIFILE_PWA_DIR'/, () => JSON.stringify(dirName));
 
   // Per-variant icon PNGs (committed; regenerate with `node build/gen-icons.mjs`).
   const iconDir = join(TEMPLATES, 'icons', meta.abbrev);
@@ -404,7 +412,8 @@ async function buildPWA(plugins, meta, tag) {
     .update(jsResult.outputFiles[0].text)
     .update(css)
     .update(pwaHtml)
-    .update(manifest);
+    .update(manifest)
+    .update(quineHtml ?? '');
   for (const buf of iconData) shellHash.update(buf);
   const cacheVersion = `${cachePrefix}-${shellHash.digest('hex').slice(0, 12)}`;
   const swStamped = sw
@@ -417,6 +426,7 @@ async function buildPWA(plugins, meta, tag) {
     writeFile(join(pwaDir, 'index.html'),    pwaHtml,                      'utf8'),
     writeFile(join(pwaDir, 'sw.js'),         swStamped,                    'utf8'),
     writeFile(join(pwaDir, 'manifest.json'), manifest,                     'utf8'),
+    writeFile(join(pwaDir, 'quine.html'),    quineHtml ?? '',              'utf8'),
     ...iconFiles.map(f => copyFile(join(iconDir, f), join(pwaDir, f)))
   ]);
 
@@ -431,8 +441,8 @@ async function buildPWA(plugins, meta, tag) {
 /** Build one dedicated variant: its quine + (optionally) its PWA. */
 async function buildVariant(id) {
   const meta = DSL_META[id];
-  await buildQuine(meta, `unifile.${meta.abbrev}.html`, id);
-  if (BUILD_PWA) await buildPWA(meta.plugins, meta, id);
+  const quineHtml = await buildQuine(meta, `unifile.${meta.abbrev}.html`, id);
+  if (BUILD_PWA) await buildPWA(meta.plugins, meta, id, quineHtml);
 }
 
 async function main() {

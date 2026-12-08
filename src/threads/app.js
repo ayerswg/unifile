@@ -10,11 +10,9 @@
  * Phone-first and built for a tall, thin window: one column, the band, a slim
  * thread header (name · Thread|Tasks · ⋯), the scroller and the composer.
  *
- * ONE document per device: there is no document list and no back arrow — the
- * shell still keeps its record through ShellLibrary (autosave, Save =
- * `threads-A00.uni` backups, History), named `threads` from the start so a
- * save never asks.  "Restore from a file" replaces the threads with a saved
- * copy (an unsaved change until the next Save).
+ * ONE document per app instance, like every unifile app (core/doc-instance.js
+ * via upub/library.js): autosave, Save = the next version (001 …), Save to
+ * device = `<name>-<version>.html` (the app + history), Restore from a file.
  *
  * Notes are written in a formatted box (composer.js, Slack's manners) and
  * stored as the small Markdown (core/threads/markdown.js).
@@ -31,14 +29,12 @@
  */
 
 import {
-  IS_QUINE, captureTemplate, loadEmbeddedData, generateQuine,
+  IS_QUINE, captureTemplate, loadEmbeddedData,
   shareOrDownloadFile, requestPersistentStorage, loadUserPrefs, saveUserPrefs,
-  saveDraft, loadDraft, clearDraft,
 } from '../core/storage.js';
 import { ShellLibrary } from '../upub/library.js';
-import { pickDocumentFromDevice } from '../core/device-file.js';
+import { menuFileItems, openHistorySheet } from '../upub/history-sheet.js';
 import { VCS } from '../core/vcs.js';
-import { shortHash } from '../core/hash.js';
 import { assetDataUri, assetNameFor, uniqueAssetName, parseDataUri, pruneAssets } from '../core/assets.js';
 import { BUILD, isDevChannel, newerBuild, remoteBuild, formatBuild, formatCommitAt } from '../core/build-info.js';
 import {
@@ -85,8 +81,10 @@ export class ThreadsApp {
   async init() {
     this.version = VERSION;
     if (IS_QUINE) captureTemplate();
-    this.lib = new ShellLibrary(this, { app: APP, version: VERSION });
-    const { data } = await this.lib.boot(loadEmbeddedData(), 'threads');
+    // ONE document per instance (core/doc-instance.js); nothing of the
+    // user's yet → the guided example threads.
+    this.lib = new ShellLibrary(this, { app: APP, version: VERSION, example: seedText() });
+    const { data } = await this.lib.boot(loadEmbeddedData());
     this.prefs = loadUserPrefs();
     this._applyTheme(this.prefs.thrTheme || 'auto');
     this.view = 'thread';
@@ -103,10 +101,6 @@ export class ThreadsApp {
 
     this._loadDocument(data, { first: true });
 
-    if (IS_QUINE) {
-      const draft = loadDraft();
-      if (draft && draft.headHash === this.vcs.headHash && draft.content !== this.content) this.setContent(draft.content);
-    }
     if (!IS_QUINE && 'serviceWorker' in navigator) {
       this._bindServiceWorker();
       requestPersistentStorage();
@@ -126,9 +120,8 @@ export class ThreadsApp {
     this.data = data;
     this.vcs = new VCS(data);
     this.vcs.detachedHead = null;
-    if (!data.apiName) data.apiName = 'threads';          // one document per device: no name to ask for
     this.title = !data.title || data.title === 'Untitled' ? 'Threads' : data.title;
-    document.title = this.title;
+    this._syncDocTitle();
     let text = data.currentContent ?? this.vcs.headContent ?? '';
     if (first && !text && !this.vcs.headHash) text = seedText();
     this.content = text;
@@ -188,11 +181,18 @@ export class ThreadsApp {
   async _persistNow() {
     clearTimeout(this._persistTimer);
     this.data = this._currentData();
-    if (IS_QUINE) saveDraft(this.content, this.vcs.headHash);
-    else await this.lib.persist(this.data);
+    await this.lib.persist(this.data);    // PWA: the instance's record; quine: the draft
   }
 
-  /** The history snapshot of a save (ShellLibrary.save writes the file first). */
+  /** HTML for a backup's no-JS fallback. */
+  _previewHtml() { return this._staticBody(); }
+
+  /** The page title: an installed instance is named after its document (iOS reads it). */
+  _syncDocTitle() {
+    document.title = (this.lib && !this.lib.isQuine && this.lib.name) ? this.lib.name : this.title;
+  }
+
+  /** The history snapshot of a save (`lib.save`). */
   async commit(message, tag) {
     const author = (this.prefs.name || '').trim() || 'anonymous';
     const email = (this.prefs.email || '').trim() || '';
@@ -200,14 +200,13 @@ export class ThreadsApp {
     // Images no text, draft or saved version mentions any more go now.
     const texts = [this.content, ...Object.values(this.data.drafts || {}), JSON.stringify(this.vcs.serialize().commits)];
     this.data.assets = pruneAssets(this.data.assets || {}, texts);
-    clearDraft();
     this._refreshDirty();
     await this._persistNow();
   }
 
   _setTitle(title) {
     this.title = title;
-    document.title = title;
+    this._syncDocTitle();
     this._persistSoon();
   }
 
@@ -972,7 +971,7 @@ export class ThreadsApp {
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === 'Escape') { this._closeSheet(); return; }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save(); return; }
-      if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save({ major: true }); return; }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.saveToDevice(); return; }
       if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); this._step(e.key === 'ArrowLeft' ? -1 : 1); return; }
       if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); this.setView(this.view === 'tasks' ? 'thread' : 'tasks'); return; }
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') || document.activeElement?.isContentEditable;
@@ -994,10 +993,7 @@ export class ThreadsApp {
         <button data-act="new-thread">New thread</button>
         <button data-act="threads">All threads</button>
         <hr>
-        <button data-act="save"${lib.needsSave && lib.nextVersion ? '' : ' disabled'}>Save a copy${lib.nextVersion ? ` <span class="wr-menu-ver">${lib.nextVersion}</span>` : ''} to device${lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
-        ${lib.nextMajor ? `<button data-act="save-major">Save as new major <span class="wr-menu-ver">${lib.nextMajor}</span></button>` : ''}
-        <button data-act="history">History${lib.savedVersion ? ` <span class="wr-menu-ver">${lib.savedVersion}</span>` : ''}</button>
-        <button data-act="restore">Restore from a file…</button>
+${menuFileItems(lib)}
         <button data-act="source">Edit as text…</button>
         <button data-act="export">Export…</button>
         <hr>
@@ -1014,9 +1010,10 @@ export class ThreadsApp {
         'new-thread': () => this._newThreadSheet(),
         threads: () => this._threadsSheet(),
         save: () => lib.save(),
-        'save-major': () => lib.save({ major: true }),
+        'save-device': () => lib.saveToDevice(),
         history: () => this._openHistory(),
-        restore: () => this._restoreFromFile(),
+        'open-device': () => lib.openFromDevice(),
+        new: () => lib.newDocument(),
         source: () => this._sourceSheet(),
         export: () => this._openExport(),
         narrow: () => this._narrow(true),
@@ -1025,20 +1022,6 @@ export class ThreadsApp {
         about: () => this._openAbout(),
       })[act]?.();
     });
-  }
-
-  /** One document per device: a saved copy REPLACES the threads (an unsaved change until the next save). */
-  async _restoreFromFile() {
-    let picked;
-    try { picked = await pickDocumentFromDevice({}); } catch (e) { this._toast(e?.message ?? String(e)); return; }
-    if (!picked) return;
-    const text = picked.data ? String(picked.data.currentContent ?? '') : picked.text;
-    const m = parse(text);
-    if (!m.threads.length) { this._toast(`No threads in ${picked.fileName}`); return; }
-    if (!confirm(`Replace your threads with the ${m.threads.length} in “${picked.fileName}”? (Your current threads stay in History if you saved them.)`)) return;
-    if (picked.data?.assets) this.data.assets = { ...this.data.assets, ...picked.data.assets };
-    this.setContent(serialize(m));
-    this._toast(`Restored from ${picked.fileName}`);
   }
 
   _sourceSheet() {
@@ -1053,56 +1036,10 @@ export class ThreadsApp {
     });
   }
 
-  // ── History (the {write} sheet, verbatim in spirit) ──────────────────────
+  // ── History (shared with {write} / {draft}) ───────────────────────────────
 
   _openHistory() {
-    const commits = this.vcs.log();
-    const dev = this.lib.device;
-    const fmt = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const cur = this.lib.savedVersion, next = this.lib.nextVersion, major = this.lib.nextMajor;
-    const label = !cur ? 'Never saved to the device' : this.isDirty ? `Changed since ${esc(cur)}` : `${esc(cur)} not on the device`;
-    const pending = this.lib.needsSave ? `
-      <div class="wr-pending">
-        <div class="wr-pending-head"><span class="wr-node"></span>${label}</div>
-        <div class="wr-pending-row">
-          <input id="wr-commit-msg" type="text" placeholder="A note on this version (optional)" autocomplete="off">
-          <button id="wr-commit-btn" class="wr-primary"${next ? '' : ' disabled'}>Save <b id="wr-commit-next">${esc(next ?? '—')}</b></button>
-        </div>
-        ${major ? `<label class="wr-pending-major"><input type="checkbox" id="wr-commit-major"> new major version (${esc(major)})</label>` : ''}
-      </div>` : `<div class="wr-clean">On the device as ${esc(dev?.fileName ?? cur ?? '')}.</div>`;
-    const list = commits.length ? commits.map(c => `
-      <div class="wr-commit" data-hash="${c.hash}">
-        <div class="wr-commit-line">
-          <span class="wr-commit-msg">${esc(c.message || '(no message)')}</span>
-          <span class="wr-tag">${esc(c.tag || shortHash(c.hash))}</span>
-          ${dev && dev.savedHead === c.hash ? '<span class="wr-tag wr-exported">on device</span>' : ''}
-        </div>
-        <div class="wr-commit-meta">${esc(c.author || '')} · ${fmt(c.timestamp)}</div>
-        <button class="wr-restore" data-hash="${c.hash}">Restore</button>
-      </div>`).join('') : '<div class="wr-clean">No saves yet.</div>';
-    const modal = this._openSheet(`
-      <div class="wr-sheet-head">History</div>
-      <div class="wr-sheet-body">${pending}<div class="wr-log">${list}</div></div>`, 'tall');
-    modal.querySelector('#wr-commit-major')?.addEventListener('change', (e) => {
-      const el = modal.querySelector('#wr-commit-next');
-      if (el) el.textContent = e.target.checked ? (major ?? '—') : (next ?? '—');
-    });
-    modal.querySelector('#wr-commit-btn')?.addEventListener('click', async () => {
-      const msg = modal.querySelector('#wr-commit-msg').value.trim();
-      const isMajor = !!modal.querySelector('#wr-commit-major')?.checked;
-      this._closeSheet();
-      await this.lib.save({ message: msg, major: isMajor });
-    });
-    modal.addEventListener('click', (e) => {
-      const btn = e.target.closest('.wr-restore');
-      if (!btn) return;
-      const hash = btn.dataset.hash;
-      if (hash === this.vcs.headHash && !this.isDirty) { this._closeSheet(); return; }
-      if (!confirm('Restore this version? Your current threads stay in history only if saved.')) return;
-      this.setContent(this.vcs.getContentAt(hash));
-      this._closeSheet();
-      this._toast('Restored — save to keep it');
-    });
+    openHistorySheet(this);
   }
 
   // ── Export ────────────────────────────────────────────────────────────────
@@ -1115,7 +1052,7 @@ export class ThreadsApp {
       <div class="wr-menu">
         <button data-act="md">Text (.md) — every thread, as written</button>
         <button data-act="html">Web page (.html) — readable, images included</button>
-        ${IS_QUINE ? '<button data-act="quine">Save a copy (.html) — app + document in one file</button>' : ''}
+        <button data-act="quine">App + document (.html) — the backup, history included</button>
       </div>`);
     modal.addEventListener('click', async (e) => {
       const act = e.target.closest('button')?.dataset.act;
@@ -1124,7 +1061,7 @@ export class ThreadsApp {
       try {
         if (act === 'md') await shareOrDownloadFile(this.content, this._slug() + '.md', 'text/markdown');
         if (act === 'html') await shareOrDownloadFile(this._staticPage(), this._slug() + '.html', 'text/html');
-        if (act === 'quine') await shareOrDownloadFile(generateQuine(this._currentData(), this._staticBody(), this.title), this._slug() + '.html', 'text/html');
+        if (act === 'quine') await this.lib.saveToDevice();
       } catch (err) {
         if (err?.name !== 'AbortError') this._toast('Export failed: ' + err.message);
       }
@@ -1455,4 +1392,4 @@ Any number can be open at once.</p>
 <h2>Completing</h2>
 <p>Tap the thread's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All threads), where you can still read or reopen it.</p>
 <h2>Saving</h2>
-<p>Everything is remembered on this device as you go — there is one set of threads per device. <b>Save a copy</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes them out as a plain-text file, <code>threads-A00.uni</code>, <code>threads-A01.uni</code>… and keeps the version in History; <b>Restore from a file</b> brings a copy back.</p>`;
+<p>Everything is remembered in this app as you go. <b>Save</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) keeps a version in History — <code>001</code>, <code>002</code>… up to <code>999</code>. <b>Save to device</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>) writes <code>name-004.html</code>: the app and every version in one file — keep it in Files / iCloud, because deleting the app deletes what it holds. <b>Restore from a file</b> brings a copy back. Each set of threads is its own installed app; <b>New document</b> names and installs another.</p>`;

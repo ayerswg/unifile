@@ -23,14 +23,13 @@
 
 
 import {
-  IS_QUINE, captureTemplate, loadEmbeddedData, generateQuine,
+  IS_QUINE, captureTemplate, loadEmbeddedData,
   downloadBlob, shareOrDownloadFile,
   requestPersistentStorage, loadUserPrefs, saveUserPrefs,
-  saveDraft, loadDraft, clearDraft,
 } from '../core/storage.js';
 import { ShellLibrary } from '../upub/library.js';
+import { menuFileItems, openHistorySheet } from '../upub/history-sheet.js';
 import { VCS } from '../core/vcs.js';
-import { shortHash } from '../core/hash.js';
 import { UPubEditor } from '../upub/editor.js';
 import { SlashMenu } from '../upub/slash-menu.js';
 import { UPubComments } from '../upub/comments.js';
@@ -47,7 +46,6 @@ const VERSION = BUILD.version;
 const BUILT = BUILD.built || 'dev';
 const COMMIT = BUILD.commit;
 const COMMIT_AT = BUILD.commitAt;
-const DOC_ID = 'udraft';
 
 const SEED = `---
 title: Lakeside Cottage
@@ -194,26 +192,16 @@ export class UDraftApp {
     if (IS_QUINE) captureTemplate();
 
     // ── Load document ──────────────────────────────────────────────────────
-    // PWA: the document library (upub/library.js → core/library.js) — the
-    // last-opened record, migrating the pre-library single document (the
-    // legacy DOC_ID record) on first launch.  Quine: the embedded data.
-    this.lib = new ShellLibrary(this, { app: 'udraft', version: VERSION });
-    const { data } = await this.lib.boot(loadEmbeddedData(), DOC_ID);
+    // ONE document per instance (core/doc-instance.js): a PWA's is named by
+    // its URL, a quine's is embedded.  Nothing of the user's yet → the
+    // Lakeside Cottage example (SEED).
+    this.lib = new ShellLibrary(this, { app: 'udraft', version: VERSION, example: SEED });
+    const { data } = await this.lib.boot(loadEmbeddedData());
     this.data = data;
     this.vcs = new VCS(data);
     this.vcs.detachedHead = null;                 // one line of history
     this.title = data.title || 'Untitled';
     this.content = data.currentContent ?? this.vcs.headContent ?? '';
-    if (!this.content && !this.vcs.headHash) {
-      this.content = SEED;
-      this.title = 'Lakeside Cottage';
-    }
-    if (IS_QUINE) {
-      const draft = loadDraft();
-      if (draft && draft.headHash === this.vcs.headHash && draft.content !== this.content) {
-        this.content = draft.content;
-      }
-    }
 
     this.prefs = loadUserPrefs();
     this._applyTheme(this.prefs.udTheme || 'auto');
@@ -344,10 +332,9 @@ export class UDraftApp {
     root.className = 'wr-app ud-app';
     root.innerHTML = `
       <header id="wr-top">
-        <button id="wr-back" class="wr-icon-btn" title="Documents" aria-label="Documents"${this.lib?.enabled ? '' : ' hidden'}>${ICONS.back}</button>
         <input id="wr-title" type="text" value="${esc(this.title)}" aria-label="Document title"
                autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
-        <span id="wr-dirty" title="Not saved to the device" hidden></span>
+        <span id="wr-dirty" title="Changed since the last version" hidden></span>
         <div id="wr-top-actions">
           <button id="wr-count" title="Plan stats" aria-label="Plan stats"></button>
           <button id="wr-btn-preview" class="wr-icon-btn" title="Blueprint" aria-label="Toggle blueprint">${ICONS.eye}</button>
@@ -385,13 +372,13 @@ export class UDraftApp {
     const titleEl = document.getElementById('wr-title');
     titleEl.addEventListener('change', () => {
       this.title = titleEl.value.trim() || 'Untitled';
-      document.title = this.title;
+      this._syncDocTitle();
       this._persistSoon();
     });
     titleEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { titleEl.blur(); this.editor.focus(); }
     });
-    document.title = this.title;
+    this._syncDocTitle();
 
     document.getElementById('wr-count').addEventListener('click', () => {
       this._countMode = ((this._countMode || 0) + 1) % 3;
@@ -399,7 +386,6 @@ export class UDraftApp {
     });
     document.getElementById('wr-btn-preview').addEventListener('click', () => this.togglePreview());
     document.getElementById('wr-btn-menu').addEventListener('click', () => this._openMenu());
-    document.getElementById('wr-back').addEventListener('click', () => this.lib.openSheet());
     document.getElementById('wr-overlay').addEventListener('click', (e) => {
       if (e.target.id === 'wr-overlay') this._closeSheet();
     });
@@ -1222,23 +1208,27 @@ export class UDraftApp {
   async _persistNow() {
     const data = this._currentData();
     this.data = data;
-    if (IS_QUINE) {
-      saveDraft(this.content, this.vcs.headHash);
-    } else {
-      await this.lib.persist(data);
-    }
+    await this.lib.persist(data);         // PWA: the instance's record; quine: the draft
   }
 
-  /**
-   * The history snapshot of a save, tagged with its version — the device
-   * write is the library's (`lib.save`), which calls this once the file is on
-   * the device.
-   */
+  /** HTML for a backup's no-JS fallback: the current floor's blueprint. */
+  _previewHtml() {
+    const floor = this.scene?.floors?.[this.activeFloor];
+    return floor && floor.rooms?.length
+      ? renderFloorSvg(floor, this.scene.meta, { styles: exportStyles(this.scene.meta.style), background: true }).svg
+      : '';
+  }
+
+  /** The page title: an installed instance is named after its document (iOS reads it). */
+  _syncDocTitle() {
+    document.title = (this.lib && !this.lib.isQuine && this.lib.name) ? this.lib.name : this.title;
+  }
+
+  /** The history snapshot of a save, tagged with its version (`lib.save`). */
   async commit(message, tag) {
     const author = (this.prefs.name || '').trim() || 'anonymous';
     const email = (this.prefs.email || '').trim() || '';
     await this.vcs.commit({ content: this.content, message: message || '', author, email, tag });
-    clearDraft();
     this._refreshDirty();
     await this._persistNow();
   }
@@ -1266,7 +1256,7 @@ export class UDraftApp {
     this.title = title;
     const el = document.getElementById('wr-title');
     if (el) el.value = title;
-    document.title = title;
+    this._syncDocTitle();
   }
 
   setContent(text) {
@@ -1428,14 +1418,9 @@ export class UDraftApp {
     const modal = this._openSheet(`
       <div class="wr-menu">
         <button data-act="preview">Blueprint</button>
-        ${this.lib?.enabled ? '<button data-act="documents">Documents</button>' : ''}
-        <button data-act="save"${this.lib.needsSave && this.lib.nextVersion ? '' : ' disabled'}>Save${this.lib.nextVersion ? ` <span class="wr-menu-ver">${this.lib.nextVersion}</span>` : ''} to device${this.lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
-        ${this.lib.nextMajor ? `<button data-act="save-major">Save as new major <span class="wr-menu-ver">${this.lib.nextMajor}</span></button>` : ''}
-        <button data-act="history">History${this.lib.savedVersion ? ` <span class="wr-menu-ver">${this.lib.savedVersion}</span>` : ''}</button>
-        <button data-act="open-device">Open from device…</button>
+${menuFileItems(this.lib)}
         <button data-act="comments">Comments…</button>
         <button data-act="export">Export…</button>
-        <button data-act="new">New document</button>
         <hr>
         <button data-act="example">Example plan</button>
         <button data-act="guide">Guide</button>
@@ -1448,9 +1433,8 @@ export class UDraftApp {
       this._closeSheet();
       const go = {
         preview: () => this.togglePreview(true),
-        documents: () => this.lib.openSheet(),
         save: () => this._quickSave(),
-        'save-major': () => this.lib.save({ major: true }),
+        'save-device': () => this.lib.saveToDevice(),
         history: () => this._openHistory(),
         'open-device': () => this.lib.openFromDevice(),
         comments: () => this.comments.showSheet(),
@@ -1468,61 +1452,10 @@ export class UDraftApp {
   // ── History ───────────────────────────────────────────────────────────────
 
   _openHistory() {
-    const commits = this.vcs.log();
-    const dev = this.lib.device;
-    const fmtDate = (t) => new Date(t).toLocaleString(undefined,
-      { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-
-    const cur = this.lib.savedVersion, next = this.lib.nextVersion, major = this.lib.nextMajor;
-    const label = !cur ? 'Never saved to the device' : this.isDirty ? `Changed since ${esc(cur)}` : `${esc(cur)} not on the device`;
-    const pending = this.lib.needsSave ? `
-      <div class="wr-pending">
-        <div class="wr-pending-head"><span class="wr-node"></span>${label}</div>
-        <div class="wr-pending-row">
-          <input id="wr-commit-msg" type="text" placeholder="A note on this version (optional)" autocomplete="off">
-          <button id="wr-commit-btn" class="wr-primary"${next ? '' : ' disabled'}>Save <b id="wr-commit-next">${esc(next ?? '—')}</b></button>
-        </div>
-        ${major ? `<label class="wr-pending-major"><input type="checkbox" id="wr-commit-major"> new major version (${esc(major)})</label>` : ''}
-      </div>` : `<div class="wr-clean">On the device as ${esc(dev?.fileName ?? cur ?? '')}.</div>`;
-
-    const list = commits.length ? commits.map(c => `
-      <div class="wr-commit" data-hash="${c.hash}">
-        <div class="wr-commit-line">
-          <span class="wr-commit-msg">${esc(c.message || '(no message)')}</span>
-          ${c.tag ? `<span class="wr-tag">${esc(c.tag)}</span>` : `<span class="wr-tag">${esc(shortHash(c.hash))}</span>`}
-          ${dev && dev.savedHead === c.hash ? `<span class="wr-tag wr-exported" title="${dev.saved ? 'The device holds this version' : 'On the device, changed since'}">on device</span>` : ''}
-        </div>
-        <div class="wr-commit-meta">${esc(c.author || '')} · ${fmtDate(c.timestamp)}</div>
-        <button class="wr-restore" data-hash="${c.hash}">Restore</button>
-      </div>`).join('') : '<div class="wr-clean">No saves yet.</div>';
-
-    const modal = this._openSheet(`
-      <div class="wr-sheet-head">History</div>
-      <div class="wr-sheet-body">${pending}<div class="wr-log">${list}</div></div>`, 'tall');
-
-    modal.querySelector('#wr-commit-major')?.addEventListener('change', (e) => {
-      const el = modal.querySelector('#wr-commit-next');
-      if (el) el.textContent = e.target.checked ? (major ?? '—') : (next ?? '—');
-    });
-    modal.querySelector('#wr-commit-btn')?.addEventListener('click', async () => {
-      const msg = modal.querySelector('#wr-commit-msg').value.trim();
-      const isMajor = !!modal.querySelector('#wr-commit-major')?.checked;
-      this._closeSheet();
-      await this.lib.save({ message: msg, major: isMajor });
-    });
-    modal.addEventListener('click', (e) => {
-      const btn = e.target.closest('.wr-restore');
-      if (!btn) return;
-      const hash = btn.dataset.hash;
-      if (hash === this.vcs.headHash && !this.isDirty) { this._closeSheet(); return; }
-      if (!confirm('Restore this version into the editor? Your current text stays in history only if saved.')) return;
-      this.setContent(this.vcs.getContentAt(hash));
-      this._closeSheet();
-      this._toast('Restored — save to keep it');
-    });
+    openHistorySheet(this);
   }
 
-  /** Save now, no note (the menu's Save): the next version to the device. */
+  /** Save now, no note (the menu's Save): the next version. */
   async _quickSave() {
     await this.lib.save();
   }
@@ -1543,7 +1476,7 @@ export class UDraftApp {
         <button data-act="svg">SVG — vector drawing of the current floor</button>
         <button data-act="png">PNG — image of the current floor</button>
         <button data-act="txt">Text (.udraft.txt) — the raw source</button>
-        ${IS_QUINE ? '<button data-act="quine">Save a copy (.html) — app + document in one file</button>' : ''}
+        <button data-act="quine">App + document (.html) — the backup, history included</button>
       </div>`);
     modal.addEventListener('click', async (e) => {
       const act = e.target.closest('button')?.dataset.act;
@@ -1603,12 +1536,7 @@ export class UDraftApp {
   }
 
   async _exportQuine() {
-    const floor = this.scene.floors[this.activeFloor];
-    const still = floor && floor.rooms.length
-      ? renderFloorSvg(floor, this.scene.meta, { styles: exportStyles(this.scene.meta.style), background: true }).svg
-      : '';
-    const html = generateQuine(this._currentData(), still, this.title);
-    await shareOrDownloadFile(html, this._slug() + '.html', 'text/html');
+    await this.lib.saveToDevice();
   }
 
   async _shareOrDownloadBlob(blob, filename) {
@@ -1638,9 +1566,6 @@ export class UDraftApp {
       if (!confirm('Load the example plan (Lakeside Cottage) into the editor?'
         + ' Your current text stays in history only if committed.')) return;
     }
-    this.title = 'Lakeside Cottage';
-    document.getElementById('wr-title').value = this.title;
-    document.title = this.title;
     this.activeFloor = 0;
     this._view = null;
     this._ctxRoomId = null;

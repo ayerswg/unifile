@@ -30,6 +30,7 @@ import { PROP_NAMES, ALIGNS, VALIGNS, FONTS } from '../core/sheet/style.js';
 import { FUNCTION_NAMES } from '../core/tables/formula.js';
 import { mountSheetGrid } from '../ui/sheet-grid.js';
 import { importXlsx, importCsv } from '../core/sheet/xlsx-import.js';
+import { EXAMPLE as EXAMPLE_TEXT } from '../examples/spreadsheet.js';
 
 // ---------------------------------------------------------------------------
 // Workbook cache — parse + evaluate once per document text
@@ -381,6 +382,8 @@ const spreadsheetDSL = {
   },
 };
 
+// What a fresh instance opens with (core/doc-instance.js).
+spreadsheetDSL.example = EXAMPLE_TEXT;
 registerDSL(spreadsheetDSL);
 export default spreadsheetDSL;
 export { cellAtOffset };

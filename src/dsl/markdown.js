@@ -66,6 +66,7 @@ import {
   AlignmentType, PageBreak, Packer,
   Table, TableRow, TableCell, WidthType, LevelFormat, ImageRun
 } from 'docx';
+import { EXAMPLE as EXAMPLE_TEXT } from '../examples/markdown.js';
 
 // ---------------------------------------------------------------------------
 // marked configuration
@@ -1473,5 +1474,7 @@ const markdownDSL = {
   }
 };
 
+// What a fresh instance opens with (core/doc-instance.js).
+markdownDSL.example = EXAMPLE_TEXT;
 registerDSL(markdownDSL);
 export default markdownDSL;

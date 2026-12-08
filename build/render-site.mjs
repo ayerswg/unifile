@@ -315,9 +315,21 @@ async function main() {
 
   // Static passthrough: assets + downloads + PWAs + CNAME.
   await cp(join(DOCS, 'assets'), join(OUT, 'assets'), { recursive: true });
-  for (const d of ['dl', 'pwa-md', 'pwa-mer', 'pwa-abc', 'pwa-upub', 'pwa-dft', 'pwa-sld', 'pwa-sht', 'pwa-nts', 'pwa-thr']) {
+  const PWA_DIRS = ['pwa-md', 'pwa-mer', 'pwa-abc', 'pwa-upub', 'pwa-dft', 'pwa-sld', 'pwa-sht', 'pwa-nts', 'pwa-thr'];
+  for (const d of ['dl', ...PWA_DIRS]) {
     if (await exists(join(DOCS, d))) await cp(join(DOCS, d), join(OUT, d), { recursive: true });
   }
+  // One document per instance: `/pwa-<abbrev>/<name>/` is the app's own page
+  // (templates/pwa.html reads the name off the path), and its manifest is the
+  // app's manifest until the service worker answers with one renamed after the
+  // document.  Rewrites (200), never redirects; no bare `/:name` rule, which
+  // would shadow the app's own files (app.js, sw.js…).
+  const redirects = PWA_DIRS.flatMap(d => [
+    `/${d}/:name/manifest.json /${d}/manifest.json 200`,
+    `/${d}/:name/index.html /${d}/ 200`,
+    `/${d}/:name/ /${d}/ 200`,
+  ]);
+  await write('_redirects', redirects.join('\n') + '\n');
   if (await exists(join(DOCS, 'CNAME'))) await cp(join(DOCS, 'CNAME'), join(OUT, 'CNAME'));
   if (await exists(join(DOCS, 'version.json'))) await cp(join(DOCS, 'version.json'), join(OUT, 'version.json'));
 

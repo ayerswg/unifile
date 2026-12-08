@@ -43,6 +43,7 @@ import {
   renderDeck, deckDocument, deckPrintDocument, THEME_NAMES,
   assetNameFor, uniqueAssetName, parseDataUri, assetDataUri,
 } from '../core/slides/deck.js';
+import { EXAMPLE as EXAMPLE_TEXT } from '../examples/slides.js';
 
 /** Long-side cap for stored raster images (px). */
 export const MAX_EDGE = 2560;
@@ -469,5 +470,7 @@ const slidesDSL = {
   },
 };
 
+// What a fresh instance opens with (core/doc-instance.js).
+slidesDSL.example = EXAMPLE_TEXT;
 registerDSL(slidesDSL);
 export default slidesDSL;

@@ -29,8 +29,8 @@ Two shipping shapes per content "type":
 - **Quine** — one standalone `.html` file that embeds the whole app *and* the
   document data. Opens from disk (`file://`) or hosted; "Export as app" regenerates it.
 - **PWA** — an installable, offline Progressive Web App. Its documents live in the
-  **library** (IndexedDB, many documents per app, each remembered as it was left — see
-  "The document library"); **Save** writes `<name>-<version>.uni` (the text only) out of the sandbox.
+  **instance** (IndexedDB; ONE document per installed app, the app named after the document —
+  see "One document per instance"); **Save to device** writes a backup quine `<name>-<version>.html`.
 
 ### Non-negotiable principles
 1. **Offline & self-contained.** Every library is bundled by esbuild. No runtime
@@ -38,9 +38,9 @@ Two shipping shapes per content "type":
 2. **Privacy: nothing leaves the device.** unifile.app is a static site (Cloudflare
    Pages) — it stores nothing. No telemetry, no analytics. Keep it that way.
 3. **Plain-text, portable data.** The history (versions stored as line diffs) is plain
-   JSON inside the app's store / the quine. What leaves the app is the TEXT ITSELF: a
-   save writes `<name>-<version>.uni`, nothing but the DSL, and **Open from device**
-   reads such a file back (older `.unifile.json` text+history files still open).
+   JSON inside the app's store / the quine. What leaves the app is a backup QUINE
+   (`<name>-<version>.html`: the app + the whole history, openable anywhere), and
+   **Restore from a file** reads one back (plain text and older `.unifile.json` files too).
 4. **Strict same-origin CSP.** See `templates/pwa.html` / `quine.html`. Adding a
    third-party origin is a big deal — we removed Google Drive sync partly to keep
    the CSP locked down.
@@ -56,12 +56,13 @@ src/
     vcs.js           Git-like VCS (branches, commits-as-diffs, detached HEAD) — the FILE FORMAT; the UI uses it as ONE
                      linear line of saves on `main` (no branch/merge/detached UI since 2026-10)
     diff.js          LCS line diff: computePatch/applyPatch, lineDiff (side-by-side), unifiedDiff, blame
-    storage.js       Quine capture/generate, IndexedDB (`library` store + legacy `documents`), the device pickers
+    storage.js       Quine capture/generate (+ `loadQuineTemplate`: a PWA fetches its `quine.html`), IndexedDB
+                     (`instances` store, DB v3), `writeFileOut` / `pickTextFile` (the device pickers)
                      (File System Access folder/file pickers / share sheet / download), drafts (quine only), user prefs, IS_QUINE
-    library.js       THE DOCUMENT LIBRARY (pure, Node-tested): records, migration, `Library` class over a store adapter,
-                     NAMES + VERSIONS (`A00`…`Z99`, `nextVersion`, `versionFileName`) and `searchRecords` (the list's search)
-    device-file.js   Save (one version file per save) / Open from device — the one implementation every shell calls
-                     (`test/device-file.test.mjs`)
+    instance.js      ONE DOCUMENT PER INSTANCE, the pure half (Node-tested `test/instance.test.mjs`): names, the
+                     instance URL (`parseInstancePath`), versions `001`…`999`, backup file names, reading a picked file
+    doc-instance.js  `DocInstance`: boot (record / quine draft / the example), persist, saveVersion, backupToDevice,
+                     restoreFromDevice, newDocument — every shell goes through it
     front-matter.js  Nested-YAML-subset parser/serializer for the leading `---`…`---` block
     doc-sections.js  Parses `#!dslId@ver+ext` shebang sections
     abc-voices.js    Parses ABC voice lines (`V:`, `[V:id]`, `@id`): voiceIdOfLine / voiceTagOfLine / buildVoiceMap — shared by
@@ -111,7 +112,7 @@ src/
   upub/              The uPub variant's own shell (no CodeMirror — see "uPub")
     main.js, app.js, editor.js, syntax.js, epub.js, preview.js, guide-content.js
     comments.js      Inline comments for the custom editor (overlay highlights + card) — uDraft reuses it
-    library.js       `ShellLibrary`: the library for the uPub-style shells (boot/persist/sheet/save/open verbs) — uDraft reuses it
+    library.js       `ShellLibrary`: DocInstance in the uPub-style shells' words; history-sheet.js = their menu rows + History
     (editor.js = the SHARED custom line editor: `syntax:` option plugs in a
      classifier/renderer; uDraft reuses it — see "uDraft")
   udraft/            The uDraft variant's own shell (see "uDraft")
@@ -129,16 +130,14 @@ src/
     editor.js        CodeMirror 6 setup: per-section highlighting, inline-comment gestures, no gutter, ONE plain
                      text surface (the collapsible front-matter bar / section bars were removed 2026-10)
     preview.js       Renders the active model/DSL to the preview pane
-    topbar.js        Desktop top bar: ‹ library toggle, menu, title, Save pill (shows the NEXT version) / version pill; the
+    topbar.js        Desktop top bar: menu, title, Save pill (shows the NEXT version) / version pill; the
                      history list (pending node = note + major switch + Save, the versions, the "on device" marker; mounted
                      in the pill's dropdown AND as the phone's history pane — class-scoped, never ids).
                      Also `showDslHelpModal` = the per-DSL syntax reference (grouped, navigable sidebar; `DSL_HELP[dsl].sections[]` with optional `group`)
-    pane-switch.js   PHONE top bar: (‹ back-arrow circle → the library) {mark} Title ● ⌄ (eye circle) + the one dropdown (see Mobile)
+    pane-switch.js   PHONE top bar: (history clock circle) {mark} Title ● ⌄ (eye circle) + the one dropdown (see Mobile)
     actions.js       The phone actions: listMenuActions (title dropdown, file level) + listBubbleActions (bubble, per view:
-                     editor · render · history = Save (next version) · library = New)
+                     editor · render · history = Save (next version) · Save to device)
     action-fab.js    The draggable `{glyph}` action bubble, contextual per pane: tap = primary · hold = grid · drag = snap to a corner
-    library-pane.js  The document list (phone pane `library` / desktop SIDEBAR `[data-library]`): search bar (names + text,
-                     contextual hits), flat list, + New (asks the name), ⋯ rename title/duplicate/delete
     notes-search.js  {notes}' Ctrl+K palette (quick find); notes-graph.js = its graph canvas (see {notes})
     sheet-grid.js    {spreadsheet}'s GRID — the render pane as a spreadsheet editor (selection, in-cell editing, formula
                      bar, toolbar, popovers, context menu, clipboard, sheet tabs; every gesture → core/sheet/edit.js → `dsl-edit`)
@@ -183,7 +182,7 @@ esbuild, IIFE bundle, compile-time `define`s. Key flags/modes:
 - **Every content type is its own dedicated single-DSL build** (one DSL bundled in, no runtime plugins). There is no "universal" multi-DSL app and no drag-drop plugin system — both were removed.
 - `node build/build.mjs` (no flags) → builds **every** variant in `DSL_META`: `markdown`(md), `mermaid`(mer), `abcjs`(abc), `upub`(upub), `udraft`(dft), `slides`(sld), `spreadsheet`(sht), `notes`(nts), `threads`(thr). Output per variant: `dist/unifile.<abbrev>.html` (quine) + `dist/pwa-<abbrev>/` (PWA).
 - A variant can ship its **own shell** instead of the standard `ui/app.js` one: `DSL_META.<id>.entry` (module relative to `src/`) replaces the generated entry, `DSL_META.<id>.css` replaces `styles/app.css`. The `upub`, `udraft` and `threads` variants use this (see below) — no CodeMirror, no DSL registry, their own CSS.
-- `npm test` → `node --test test/**` — pure Node, no browser: the uDraft core, the library (`test/library.test.mjs`), page config, emoji, etc.
+- `npm test` → `node --test test/**` — pure Node, no browser: the uDraft core, the instance model (`test/instance.test.mjs`), page config, emoji, etc.
 - `--dsl=<variant>` → build just that one variant.
 - `--dev` → unminified + inline sourcemaps. `--no-pwa` → skip the PWA (fast iteration).
 - Note: each variant still bundles `markdown` as a base alongside its DSL (so prose sections + `#!shebang` DSL sections work within that one app); this is not the old multi-DSL "universal" model. The exceptions are `slides`, whose deck IS Markdown (Marpit) — it bundles only `slides.js` (no marked/docx) — `spreadsheet`, which bundles only `spreadsheet.js`, and `notes`, which bundles only `notes.js` (its own marked instance).
@@ -202,7 +201,7 @@ esbuild, IIFE bundle, compile-time `define`s. Key flags/modes:
 
 **Entry:** `main.js` → `new App().init()`. In quine mode the app is on `window.__unifile`. The build also exposes `globalThis.__uf = { state }` for tests/preview automation.
 
-**State (`state.js`)** is a tiny EventBus singleton (`state`). Mutate via `state.update(patch)` (broadcasts `change`) or `state.emit(event, payload)`; subscribe with `state.on(event, fn)`. Key fields: `data` (the full serialized doc), `vcs`, `currentContent`, `isDirty` (text ≠ head snapshot), `viewMode`, `activePanel`, `diff`, `user`, and the library trio `library` (a `Library`, null in a quine) · `docId` (the open record) · `deviceFile` (`{fileName, savedAt, savedHead, saved, linked, version}` mirrored from the record; `device-change` fires when it moves). Getters: `headHash`, `currentBranch`, **`needsSave`** (dirty OR never saved OR the device copy is behind — THE one condition behind the dirty dot, the Save pill and the pending node), `nextSaveVersion` / `nextMajorVersion`; `isDetached` is always false now.
+**State (`state.js`)** is a tiny EventBus singleton (`state`). Mutate via `state.update(patch)` (broadcasts `change`) or `state.emit(event, payload)`; subscribe with `state.on(event, fn)`. Key fields: `data` (the full serialized doc), `vcs`, `currentContent`, `isDirty` (text ≠ head snapshot), `viewMode`, `activePanel`, `diff`, `user`, and `instance` (the `DocInstance`; `library`/`docId` stay null — there is no list). Getters: `headHash`, `currentBranch`, **`needsSave`** (text changed since the last version, and not the untouched example — THE condition behind the dirty dot, the Save pill and the pending node), `latestVersion`, `nextSaveVersion`, `backup` (`{latest, onDevice, behind}`; `device-change` fires when it moves); `isDetached` is always false now.
 
 **Data model (`state.data`)** is the JSON embedded in the quine / stored in IDB:
 `{ branches, commits, currentBranch, detachedHead(always null), currentContent, dslType, title, apiName, savedVersion, comments/commentThreads, assets, version, password, … }` (`apiName` = the document's fixed name, `savedVersion` = the last version written to the device; `version` is the BUILD's version, unrelated). `vcs.serialize()` returns the branch/commit fields; after a save the app does `state.update({ data: { ...state.data, ...vcs.serialize() } })` to keep them in sync. `_currentDataObject()` is the canonical builder (it also prunes unreferenced assets).
@@ -272,90 +271,63 @@ hard-code `Ctrl+` or `⌃` in a label again.
 
 ---
 
-## The document library & saving (2026-10 — the iA Writer model, ONE save verb)
+## One document per instance (2026-12 — the unifile namesake)
 
-**Many documents per app, a back arrow to the list, no branches, and ONE SAVE: to the
-device.** `src/core/library.js` (pure; `test/library.test.mjs`) + `src/core/device-file.js`
-(the device verbs; `test/device-file.test.mjs`) are shared by all three shells; the UI lives in
-`ui/library-pane.js` (standard) and `upub/library.js` (`ShellLibrary`, {write} + {draft}).
+**An app holds ONE document and is named after it.** The library (many documents per app, a
+list, `A00` versions, `.uni` files) is GONE — it was the hard part to get right in storage,
+and it never fit iOS, which gives every Home Screen app its own storage anyway. Code:
+`src/core/instance.js` (pure, `test/instance.test.mjs`) + `src/core/doc-instance.js`
+(`DocInstance`, every shell: `ui/app.js` via `_shellAdapter`, the uPub-style shells via
+`upub/library.js ShellLibrary` + `upub/history-sheet.js`).
 
-- **One IndexedDB record per document** (`library` store, DB version 2; index `app`). A record =
-  `{ id 'd_…', app (dslType — every PWA on the origin shares the DB, each lists its own), title,
-  apiName, version, excerpt, data (the WHOLE data object incl. `currentContent` = the unsaved
-  working text, comments, assets), createdAt, updatedAt, savedAt, savedKey, handle, fileName }`.
-  The last-opened id is `localStorage unifile_lib_current:<app>`.
-- **Two layers, all on the device, nothing online.** (1) **Remembered** — every edit persists
-  the record (1 s debounce; flushed on `visibilitychange`/`pagehide`; quines keep the old
-  localStorage draft instead). This is the app remembering, NOT a save the user performs — there
-  is no "save into history" verb any more (the separate snapshot-only Save made people save
-  twice; it was removed 2026-10). (2) **SAVE** (Ctrl+S / the Save pill / the phone bubble in the
-  history view / the pending node's Save / ⋯ → Save) = `App.saveDocument({message, major})`,
-  `ShellLibrary.save(...)`: writes the TEXT — just the DSL, nothing else — out of the sandbox as
-  **`<apiName>-<version>.uni`**, one NEW file per save, then records the same snapshot in history
-  tagged with the version (`vcs.commit({tag})`). ORDER MATTERS: the device write comes first, so a
-  cancelled picker / share sheet burns no version and leaves no snapshot (`saveVersionToDevice`
-  takes `mark: false`; the app marks the record itself after the commit + persist).
-- **Versions are `<major letter><minor 2 digits>`: `A00`, `A01` … `A99`, `B00` … `Z99`** — always
-  three characters, a hard ceiling at `Z99` (`nextVersion` returns null → the app says so).
-  Save = next minor; **Save as new major** (Ctrl+Shift+S, Shift-click the pill, the pending
-  node's "major" switch, the menu) = next letter at `00`. A major bump is only offered once a
-  version exists (`state.nextMajorVersion`). `data.savedVersion` / `rec.version` = the last one
-  written; the Save pill shows the NEXT one, the version pill the saved one.
-- **The name (`apiName`) is fixed at genesis.** `+ New` prompts for it (`_promptApiName`:
-  `[A-Za-z0-9][A-Za-z0-9_.]*` with single `-` separators, ≤ 64, unique per app — names are file
-  names; cancel = no document). It lives in the file names only (`<apiName>-<version>.uni`; the
-  `.uni` is pure text) and, as the app's cache, on `data.apiName` / `rec.apiName`;
-  `Library.save` refuses to move it once set. A document created before names existed
-  (migration, first launch) is asked at its FIRST save; an "Untitled" document takes the name as
-  its title too. The title stays separately editable. A duplicate starts unnamed/unversioned.
-- **Where the file goes, by capability (`device-file.js`):** Chromium = `showDirectoryPicker`
-  ONCE per document — the FOLDER handle is stored on the record (structured-clone keeps it) and
-  later versions land in it silently after `ensureHandleWritable` (the permission prompt only
-  works inside a user gesture, which a save always is — autosave never touches the device); if
-  the folder picker refuses, a per-file `showSaveFilePicker`; iOS = the share sheet (→ Files);
-  else a download. `savedKey` = `stateKey(data)` (head + text + title fingerprint) →
-  `isSavedToDevice(rec)` is one compare; the "on device" marker in history sits on `savedHead`.
-  **`state.needsSave`** (dirty OR no `savedVersion` OR device behind) is the ONE condition for
-  the dirty dot / Save pill / pending node ("Changed since A03" · "Never saved to the device").
-- **Open from device** (Ctrl+Shift+O) reads a `.uni` (or `.txt`, or an older `.unifile.json`
-  with its history): `describePickedFile` takes the name + version off the file name,
-  `dataFromPickedFile` makes it one snapshot tagged with that version (so history continues from
-  it), `adoptDeviceDocument` reopens the identical name+version+text record instead of
-  duplicating and starts a NEW record unnamed when the name is already taken. In a quine it
-  replaces the document.
-- **Migration:** on the first library launch with no records, the pre-library single document
-  (`documents` store id `default` / `upub` / `udraft`) becomes the first record — for the
-  standard shell the localStorage draft's text wins (that PWA never reloaded IndexedDB; the
-  draft was its only persistence of unsaved text, and commits were silently lost on reload —
-  real bug, fixed by the library).
-- **The list (desktop = a COLLAPSIBLE SIDEBAR, phone = the `library` pane; flat, no nesting):**
-  `‹` / Ctrl+Shift+L toggles `#unifile-app[data-library]`; the sidebar is `position:absolute`
-  inside `#uf-main` with `padding-left` on `#uf-main` (so both split orientations keep their
-  layout), it STAYS open while you work (no outside-click close; remembered in
-  `localStorage uf_library_open`), `:not([data-mobile-pane])` keeps it off phones. **The search
-  bar searches names AND contents** (`searchRecords`: name/title/file-name matches rank first,
-  then up to 3 hits per document — the line around each match trimmed to 40 chars a side with the
-  match marked — and a hit carries `{from, to}`): tapping a hit opens the document ON that text
-  (`App._openRecord(id, hit)` → `Editor.goTo`; `ShellLibrary.open(id, hit)` →
-  `editor.setSelection`). The pane's skeleton is built ONCE and only the list re-renders, so the
-  search field keeps focus + text across refreshes. Rows: title, `name-A03.uni` (green = the
-  device holds it, amber = changed since, grey "not saved yet"), excerpt (hidden while hits
-  show), ago · N versions. Phone `data-mobile-pane` values: `library · history · editor · render`.
-  Quines have no library: `state.library` is null, the entry points hide, the left circle becomes
-  a history clock. Events: `save-document` (`{message, major}` optional), `save-major`,
-  `open-from-device`, `new-document`, `restore-version`, `open-library`/`close-library`,
-  `document-change`, `device-change`, `saved` (`{version, fileName, result}`).
-- **The history dropdown anchors to `#uf-topbar` (`position: relative`)** — the pre-install
-  banner above the bar otherwise pushed the bar under the dropdown so the pending node
-  intercepted the pill (real bug, found by the Playwright run).
-- **Pickers in headless Chromium hang/refuse**: `saveVersionToDevice`/`pickDocumentFromDevice`
-  catch a refused picker and fall through to share/download/`<input type=file>`; the Playwright
-  checks mock `showDirectoryPicker` (methods on a prototype, so the stored "handle" clones to
-  `{name, kind}` and every save re-picks — the silent folder reuse is covered in Node,
-  `test/device-file.test.mjs`) or delete it to exercise the download path. `prompt` is mocked
-  for the name.
-
----
+- **The instance URL.** A PWA lives at `<…>/pwa-<abbrev>/<name>/`; `<…>/pwa-<abbrev>/` is the
+  NAMING SCREEN (inline in `templates/pwa.html`: a name field → `location.assign(base+name+'/')`,
+  plus the names this browser already holds, read from IDB `instances` without creating the
+  DB). The page's FIRST script reads the name off the path (`'UNIFILE_PWA_DIR'` is stamped by
+  the build; the bundle gets the same as the `UNIFILE_PWA_DIR` define), sets
+  `window.__ufInstance = {name, base}`, injects `<base href=base>` (every relative URL —
+  app.js, app.css, icons, `./sw.js` — resolves to the app's folder), sets `document.title` +
+  `apple-mobile-web-app-title` to the name (what iOS's Add to Home Screen proposes), and only
+  then `document.write`s `app.js` (the naming screen loads no app). Names = `isValidName`
+  (letters, digits, `_ .`, single `-`; never ending in a file extension — the name is a URL
+  segment beside app.js). The record is IDB `instances` (DB v3) id `<dslType>/<name>`.
+- **The manifest is per instance.** `<name>/manifest.json`, linked by that script only once
+  the service worker CONTROLS the page (`controllerchange`; 15 s fallback): the worker answers
+  it with the app's manifest renamed after the document (`start_url`/`scope` `./` = the
+  instance; no `id`, so it defaults to the start URL and every instance installs as its own
+  app; icons made absolute). Before the worker, the server's `_redirects` (written by
+  `render-site.mjs`: `/pwa-x/:name/` and `:name/index.html` → `/pwa-x/`, `:name/manifest.json`
+  → `/pwa-x/manifest.json`, all 200 rewrites — never a bare `/:name` rule, it would shadow
+  app.js) serves the generic one, whose icons are `../icon-*.png` for that reason. The worker
+  also serves `<name>/` from the cached index.html offline. Test locally with a server that
+  does the same rewrites (python's http.server does not).
+- **A fresh instance opens the EXAMPLE of its type** (`isBlankData`: no versions, no text):
+  `src/examples/<dslId>.js` → `dsl.example` (standard apps), the `SEED`/`seedText()` of
+  {write}/{draft}/{threads}. The untouched example is not "unsaved" (`isPristineExample`).
+- **Versions `001` … `999`, one line.** Save (Ctrl+S, the pill, the pending node, the bubble)
+  = `vcs.commit` tagged with the next number (`nextVersion` → null past 999: the app says so).
+  No major/minor, no branches. Restore = an old version's text as an unsaved change.
+- **The backup = a quine, `<name>-<version>.html`** (Save to device, Ctrl+Shift+S): the app's
+  own quine build with the whole data embedded (`generateQuine` over `loadQuineTemplate()` — a
+  PWA carries `quine.html` beside app.js, precached by the SW; `.unifile.json` if it cannot
+  load). `writeFileOut`: the stored folder handle (Chromium) → save picker → share sheet (iOS,
+  → Files) → download. `data.backup = {version, at, fileName}` marks "on device" in History.
+  **Restore from a file** (Ctrl+Shift+O, `restoreFromPicked`): a backup replaces the instance
+  whole (history included; a different dslType is refused), plain text becomes the working
+  text on top of the current history.
+- **A quine** is its own instance: the name is `data.apiName`, else the file name
+  (`parseBackupFileName`). Save asks a name once, commits, and writes the next file at once
+  (`<name>-<version>.html`) — the file IS the storage. The crash draft keeps the full data
+  (`draft.data` + `fileHead`) when versions were saved that no written file holds.
+- **New document** = another instance: a PWA opens the naming screen in a NEW window
+  (`window.open(base, '_blank')` — from an iOS Home Screen app that is Safari, where the user
+  adds the new one to the Home Screen); a quine downloads a fresh blank copy of itself.
+- **iOS facts this rests on:** a Home Screen app's storage is its own and is DELETED with
+  its icon (hence the backup), there is no File System Access (share sheet only), and the
+  label comes from the page title / `apple-mobile-web-app-title` at install time.
+- **{notes}** now holds ONE note per instance: links to other pages stay unresolved
+  (`createPage` says so) — the cross-file workspace below is dormant (`state.library` is null).
+- **No migration**: data in the old `library` store is not read (dev, the user's call).
 
 ## Front matter (`core/front-matter.js`)
 
@@ -1331,7 +1303,7 @@ sparse and large): it is a per-sheet YAML front matter + one LINE PER CELL OR RA
 
 A dedicated **connected block notes** app (abbrev `nts`, dslType `notes`, mark `{⊛}`) on the STANDARD
 shell, `wholeDocument: true` like {slides}. The Notion / Obsidian idea in unifile's terms: a note is a
-Markdown document in the library, **the WORKSPACE is every note of this app on the device**, and the DSL
+Markdown document in the library, **the WORKSPACE is every note of this app on the device** (DORMANT since 2026-12: an instance holds one note — see "One document per instance"), and the DSL
 is **cross-file aware** — the first DSL that reads other documents. It bundles its own marked instance
 (`core/notes/render.js md`), not {document}'s markdown.js.
 
@@ -1439,8 +1411,7 @@ Long-running tasks followed to their end (abbrev `thr`, dslType `threads`, mark 
 upub.css for the shared wr-* sheets/toasts/library list/history), reusing `ShellLibrary` (`upub/library.js`)
 for its record + Save + History — but **ONE document per device** (the user's call): no document list, no back arrow,
 no "Documents"/"Rename document" in ⋯; `_loadDocument` names it `threads` (`data.apiName`) so Save never prompts and
-writes `threads-A00.uni`…; ⋯ → **Restore from a file…** (`_restoreFromFile`) replaces the threads with a picked copy as
-an unsaved change (no new record). Single user: no authors on notes. Designed for a phone or a tall,
+writes `threads-001.html`… (the backup); ⋯ → **Restore from a file…** reads one back. Single user: no authors on notes. Designed for a phone or a tall,
 THIN window: on a wide screen the app is a ≤ 520px centred column; an installed desktop app narrows its own
 window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
 Narrow window retries and says so).
@@ -1520,7 +1491,7 @@ Narrow window retries and says so).
 The app is a `100dvh`-ish flex column. On phones (`@media max-width:640px`, OR landscape `(orientation: landscape) and (max-height: 500px) and (pointer: coarse)`) **the desktop top bar is hidden entirely** (`#uf-topbar { display:none }`) and the **phone top bar (`#uf-pane-switch`, `src/ui/pane-switch.js`) is the sole top chrome**, sitting directly below the site-nav (if present) under the safe-area inset (which lives on `#unifile-app` padding-top). Only the active one of three panes (**commit-log · editor · render**) is displayed; `App._setupMobilePanes()` tracks the pane into `#unifile-app[data-mobile-pane]`.
 
 **Phone top bar (2026-09 redesign): `( ⑂ )   {♪} Title ⌄   ( ◉ )`.** Three controls, portrait AND landscape (the old segmented slider + the landscape collapsible dock are gone):
-- **Left circle = the back arrow.** Tap → the document LIBRARY pane (`library-pane.js`); the circle FILLS (accent) while that pane is up; tap again → back to the editor. In a quine (no library) it is a clock and opens the history pane. The history pane is reached from the title dropdown (File → History) or the Save-with-message flow.
+- **Left circle = the history clock** (2026-12; it was the back arrow to the document library, gone with one document per instance). Tap → the history pane; the circle FILLS (accent) while it is up; tap again → back to the editor.
 - **Centre = `{mark}` + document title + the dirty dot + caret — ALWAYS the title, same menu in every view.** The mark is `appMark(data.dslType)` in mono. Tap → the ONE dropdown (`.ps-menu`) with the FILE-LEVEL options only, grouped: Document (New, Rename, Help, Blame), File (Save ‹next version›, Save as new major, History, Open from device, Documents), Export, More (settings) — **`src/ui/actions.js` `listMenuActions(ctx)`**. Editing verbs are deliberately NOT in it.
 - **The bar blends into the page** (`background: var(--bg)`, no rule — iA-style) and is **`user-select:none`/`-webkit-touch-callout:none`**: a slightly held tap on the title/mark otherwise started an iOS text selection ("tapping the branch circle edits the top-left text" — real bug). The skeleton is **built once per mode and PATCHED** on state changes (`_build`/`render`) — rebuilding the buttons under a finger mid-tap (state changes land between touchstart and click) hands the tap to whatever is underneath.
 - **Right circle = eye.** Tap → the rendered DSL pane; filled while showing; tap again → editor. Always the eye (not a per-DSL render icon).
@@ -1528,7 +1499,7 @@ The app is a `100dvh`-ish flex column. On phones (`@media max-width:640px`, OR l
 - **Hidden while typing:** `App._bindEditingChrome()` sets `#unifile-app[data-editing]` (→ `#uf-pane-switch { display:none }`) when the editor has focus (`editor-focus` from CM's `focusChanged` + document focusin/out) AND the soft keyboard is genuinely up (`_kbOpen`: the visual viewport is >100px shorter than the tallest seen at this window width, tracked in `_trackViewportHeight`; focus alone where there's no visualViewport) AND `pointer: coarse`. Mirrors uPub's rule; iOS's own keyboard ✓ blurs the editor and brings the bar back. Can't be seen in desktop Chromium (no keyboard) — verify by setting the attribute by hand.
 
 **Phones have NO transport bar and NO per-verb FABs.** Editing verbs live on the **action bubble (`src/ui/action-fab.js`, `.uf-fab`)** — one round `{glyph}` circle (mono, accent), `position:absolute` in `#unifile-app`, z-index 70, phone-only via CSS. **It is CONTEXTUAL to the pane showing** (`listBubbleActions(ctx, view)`, re-rendered by a MutationObserver on `data-mobile-pane`): **editor** = play · one measure per line · piano roll (ABC) + indent · outdent (`Editor.indent/outdent` = CM's `indentMore/indentLess` on the selected lines — a soft keyboard has no Tab) + undo · redo; **render** = play/pause (ABC) or zoom to fit · zoom in · zoom out (Mermaid — `mermaid-zoom.js zoomAll()` dispatches a `uf-mmd-zoom` document CustomEvent every mounted stage obeys; tap = fit by default); with no actions the bubble HIDES, e.g. Markdown render; **history** = the branch list (● current; tap = switch), New branch…, Commit… (`composeCommit` → scrolls the log to the pending node and focuses its message). File-level operations and settings are never on the bubble — they're the title dropdown.
-- **Tap = the PRIMARY action** (default: `play` for ABC, `fit` in the Mermaid render view, `indent` in the Mermaid editor (the diagram DSL is indentation-shaped), `undo` in the other editors, `save` in the history view, `new` in the library view, else the grid itself — `defaultPrimary(dsl, view)`; persisted per DSL+view in `localStorage.uf_fab_primary:<dsl>:<view>`; `'menu'` = tap opens the grid). The bubble shows the primary's glyph in braces (`{▶}`, `{↶}`, `{◉}`), pulses a ring while playing.
+- **Tap = the PRIMARY action** (default: `play` for ABC, `fit` in the Mermaid render view, `indent` in the Mermaid editor (the diagram DSL is indentation-shaped), `undo` in the other editors, `save` in the history view, else the grid itself — `defaultPrimary(dsl, view)`; persisted per DSL+view in `localStorage.uf_fab_primary:<dsl>:<view>`; `'menu'` = tap opens the grid). The bubble shows the primary's glyph in braces (`{▶}`, `{↶}`, `{◉}`), pulses a ring while playing.
 - **Long-press (480 ms, <8 px) = the grid** (`.uf-fab-grid` + `.uf-fab-scrim`, `#unifile-app[data-fab-open]`): the view's actions alphabetical (sorted by the stable `key`, so Play/Pause doesn't jump; branches sort first by name), 4 columns portrait / 6 landscape, the primary ringed; tile tap = run; the tile's ☆ = make it the primary (`star:false` rows — branches — have none). A hint row explains tap/hold/drag and holds a 2×2 corner picker.
 - **Drag = move**; on release it SNAPS to the nearest of the four corners (`data-corner` tl/tr/bl/br, persisted in `localStorage.uf_fab_corner`, default `br`). While dragging (`#unifile-app[data-fab-drag]`) four dashed ghost circles mark the corners and the nearest grows. Top corners sit under the top bar via `--uf-fab-top` (= `#uf-main.offsetTop`, re-measured on resize + a MutationObserver on `data-editing`, so it drops to 0 while typing). A one-time caption ("Hold for all actions · drag to a corner") shows until first use (`uf_fab_seen`).
 - **Focus is preserved:** `pointerdown`/`mousedown` are `preventDefault()`ed on the button AND the grid tiles, so Undo/Redo/Play never blur the editor or drop the keyboard. `setPointerCapture` is try/caught (stale/synthetic ids throw). The button hides in diff mode; the piano roll (z 120) covers it in landscape and has its own close.
@@ -1541,7 +1512,7 @@ Institutional knowledge — **do not silently "simplify" these; each fixed a rea
 - **Document must never scroll.** `App._lockWindowScroll()` snaps `window`/`scrollingElement` back to (0,0); `overscroll-behavior` contains inner scrollers. iOS otherwise scrolls the whole doc when the keyboard is up and shifts the bars.
 - **Bottom bar (`#uf-bottom`) is an in-flow flex child**, not `position:fixed` + JS pinning (that pushed it off-screen). It sits flush because the column is exactly the visible height.
 - **The phone top bar is the sole top chrome on mobile** (desktop top bar hidden). Its dropdown (`.ps-menu`) opens centred under the title; `#uf-pane-switch` needs `z-index` above `#uf-main` because it's DOM-first (paints under main otherwise). The **safe-area inset is on `#unifile-app` itself** (`padding-top: env(safe-area-inset-top)` + `background:var(--bg)` — the SAME colour as the blended bar and the page, and `theme-color` in pwa.html matches; `--bg-alt` there drew a darker band around the island — real bug; border-box keeps `--app-height`), so the bar sits below the notch. Bar is **56px portrait / 46px landscape** and hides while typing (`data-editing`). (Historical: a segmented three-tab slider with per-segment menus, and before it an auto-hiding title bar — superseded by the circles + title dropdown.)
-- **Save UX (mobile):** no banners — passive markers. The device behind (`state.needsSave`) → the dirty dot (after the title) + a **pending node** at the top of the history list (dashed hollow node: optional note + "Save as A04" with a "major" switch + Save, so a save is composed where it lands). The **"on device" marker** sits on the version the device file carries (`state.deviceFile.savedHead`). Saving lives on the action bubble in the history view (Save A04 · Save with a note… · Save as B00); the library view's bubble is New · Open from device. `commit-bar.js`, `commit-dialog.js` ("Save with message…"), the branch pill, the merge dialog and the New-document confirmation modal are gone.
+- **Save UX (mobile):** no banners — passive markers. The device behind (`state.needsSave`) → the dirty dot (after the title) + a **pending node** at the top of the history list (dashed hollow node: optional note + "Save 004", so a save is composed where it lands; when clean but the backup is behind, a "Save to device" row instead). The **"on device" marker** sits on the version the last backup holds (`state.backup.onDevice`). Saving lives on the action bubble in the history view (Save 004 · Save with a note… · Save to device). `commit-bar.js`, `commit-dialog.js` ("Save with message…"), the branch pill, the merge dialog and the New-document confirmation modal are gone.
 - **Document title is the single source of truth.** The centred top-bar title edits `data.title`; ABC derives its `T:` from it (a DOM heading in the live preview so char-positions still map 1:1; `_withDerivedTitle` string-injects for exports). An explicit `T:` in the source overrides. Preview re-renders on rename (`preview.js` tracks `_lastTitle`).
 - **No gutter at all (2026-10)** — no rail, no line numbers, no fold column, no active-line tint: the caret marks the line (iA Writer). Comments are highlights in the text (see Comments); the ABC M/S marks are `::before` pseudo-elements in the line's left margin, and the ABC voice colour bars are inset box-shadows on the line (see "Voice colour bars"). The side margin lives on `.cm-line` padding (not `.cm-content`) so selection/decoration backgrounds reach the edge.
 - **Zoom fix:** viewport `maximum-scale=1, user-scalable=no, viewport-fit=cover`; `.cm-content`/inputs forced to `font-size:16px` to stop Safari focus-zoom.
