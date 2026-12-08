@@ -76,12 +76,8 @@ const ICONS = {
  */
 const MARKER_SVG = (() => {
   const p = (cls) => `<path class="${cls}" d="${CRYSTAL.outline}" vector-effect="non-scaling-stroke"/>`;
-  const facets = `<path class="mk-x" d="${CRYSTAL.facets}" vector-effect="non-scaling-stroke"/>`;
-  return `<svg viewBox="3 2 18 36" preserveAspectRatio="none" aria-hidden="true">${p('mk-r1')}${p('mk-r2')}${p('mk-f')}${facets}</svg>`;
+  return `<svg viewBox="3 2 18 36" preserveAspectRatio="none" aria-hidden="true">${p('mk-r1')}${p('mk-r2')}${p('mk-f')}</svg>`;
 })();
-
-/** The same crystal, small, for the header and the lists: filled, facets drawn. */
-const DOT_SVG = `<svg viewBox="3 2 18 36" preserveAspectRatio="none" aria-hidden="true"><path class="mk-f" d="${CRYSTAL.outline}"/><path class="mk-x" d="${CRYSTAL.facets}" vector-effect="non-scaling-stroke"/></svg>`;
 
 function seedText(now = Date.now()) {
   const m = parse('');
@@ -253,7 +249,7 @@ export class ThreadsApp {
         <div id="th-labels"></div>
       </div>
       <header id="th-head">
-        <button id="th-name" aria-label="Crystal menu"><span class="th-dot">${DOT_SVG}</span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
+        <button id="th-name" aria-label="Crystal menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
         <span id="th-dirty" title="Not saved to the device" hidden></span>
         <div class="th-seg" role="tablist">
           <button data-view="thread" role="tab">Thread</button>
@@ -888,7 +884,7 @@ export class ThreadsApp {
     const t = this.active;
     const c = taskCounts(t);
     const modal = this._openSheet(`
-      <div class="wr-sheet-head th-sheet-tc"><span class="th-dot">${DOT_SVG}</span>${esc(t.name)}
+      <div class="wr-sheet-head th-sheet-tc"><span class="th-dot"></span>${esc(t.name)}
         <span class="th-mut th-head-meta">${t.comments.length} ${t.comments.length === 1 ? 'note' : 'notes'} · ${c.open}/${c.total} tasks open</span></div>
       <div class="wr-menu">
         <button data-m="rename">Rename…</button>
@@ -969,7 +965,7 @@ export class ThreadsApp {
       const c = taskCounts(t);
       const last = t.comments.reduce((m, x) => Math.max(m, x.at), t.opened);
       return `<button class="th-trow-t${t === this.active ? ' current' : ''}" data-key="${t.opened}" style="--c:${colorAt(t.spectrum, dark)}">
-        <span class="th-dot">${DOT_SVG}</span>
+        <span class="th-dot"></span>
         <span class="th-tt-name">${esc(t.name)}</span>
         <span class="th-tt-meta">${c.total ? `${c.open}/${c.total} · ` : ''}${esc(ago(last))}</span>
       </button>`;

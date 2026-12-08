@@ -82,11 +82,6 @@
 .th-mk.done .mk-r1 { stroke: color-mix(in srgb, var(--fg) 45%, transparent); stroke-width: 6px; }
 .th-mk.done .mk-r2 { stroke-width: 4px; }
 .th-mk.done .mk-f  { fill: var(--bg); stroke: var(--c); stroke-width: 2px; }
-/* The facets: the crystal drawn, not a pill — dark lines over the colour, the
-   colour's own lines on a hollow (done) marker. */
-.th-mk .mk-x, .th-dot .mk-x { fill: none; stroke: rgba(0,0,0,.42); stroke-width: 1px; stroke-linejoin: round; stroke-linecap: round; }
-.th-mk.active .mk-x { stroke-width: 1.25px; }
-.th-mk.done .mk-x { stroke: var(--c); }
 .th-mk.retired { opacity: .5; }
 .th-mk.active { top: 1px; width: 15px; height: 30px; margin-left: -7.5px; }
 .th-mk.active svg { filter: drop-shadow(0 2px 3px rgba(0,0,0,.3)); }
@@ -149,10 +144,9 @@
 .th-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #th-name.is-done .th-name-text::after { content: ' ✓'; color: var(--tc); }
 .th-caret { flex: none; color: var(--dim); display: flex; }
-/* The crystal in its colour, facets drawn (the band marker, small). */
-.th-dot { flex: none; display: inline-block; width: 10px; height: 20px; }
-.th-dot svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.th-dot .mk-f { fill: var(--c, var(--tc)); }
+/* The crystal's silhouette in its colour (the band marker's shape, small). */
+.th-dot { flex: none; width: 9px; height: 18px; background: var(--c, var(--tc));
+  clip-path: polygon(50% 0, 100% 25%, 100% 77.8%, 50% 100%, 0 77.8%, 0 25%); }
 #th-dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pending); }
 #th-dirty[hidden] { display: none; }
 
@@ -414,7 +408,7 @@
 }
 .th-trow-t:active, .th-trow-t:hover { background: var(--bg-alt); }
 .th-trow-t.current { background: color-mix(in srgb, var(--c) 10%, transparent); }
-.th-trow-t .th-dot { --tc: var(--c); }
+.th-trow-t .th-dot { background: var(--c); }
 .th-tt-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .th-tt-meta { flex: none; font-size: 12px; color: var(--dim); }
 
