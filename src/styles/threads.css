@@ -1,5 +1,5 @@
 /**
- * {threads} — the threads variant's stylesheet.
+ * {crystal} (build id `threads`) — the app's stylesheet.
  *
  * Imports uPub's stylesheet for the shared shell (fixed column sized by
  * --app-height, wr-* sheets, menus, toasts, the library list, history) and
@@ -54,25 +54,32 @@
 #th-spectrum[data-open] .th-band-grad { top: 9px; height: 14px; border-radius: 4px; }
 .th-markers { position: absolute; inset: 0 6px; pointer-events: none; }
 /*
- * A marker is the thread's own colour inside two rings — one in the page colour,
- * one in the text colour — so it reads on any part of the band (a white tick
- * vanished over the light yellow-greens) and pokes out above and below it.
+ * A marker is the crystal's silhouette (the {crystal} mark's outline, an SVG
+ * from app.js MARKER_SVG): the crystal's own colour inside two rings — one in
+ * the page colour, one in the text colour — so it reads on any part of the
+ * band (a white tick vanished over the light yellow-greens) and pokes out
+ * above and below it.  The rings are strokes of the same path under the fill:
+ * a stroke is centred on the edge, so only its outer half shows.
  */
 .th-mk {
-  position: absolute; top: 8px; width: 7px; height: 16px; margin-left: -3.5px;
-  border-radius: 4px;
-  background: var(--c);
-  box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px color-mix(in srgb, var(--fg) 70%, transparent);
-  transition: top .15s ease, height .15s ease, transform .12s ease;
+  position: absolute; top: 6px; width: 10px; height: 20px; margin-left: -5px;
+  transition: top .15s ease, width .15s ease, height .15s ease, margin .15s ease, transform .12s ease;
 }
-.th-mk.done { background: var(--bg); box-shadow: inset 0 0 0 2px var(--c), 0 0 0 1.5px var(--bg), 0 0 0 2.5px color-mix(in srgb, var(--fg) 45%, transparent); }
+.th-mk svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.th-mk path { stroke-linejoin: round; }
+.th-mk .mk-r1 { fill: none; stroke: color-mix(in srgb, var(--fg) 70%, transparent); stroke-width: 5px; }
+.th-mk .mk-r2 { fill: none; stroke: var(--bg); stroke-width: 3px; }
+.th-mk .mk-f  { fill: var(--c); stroke: none; }
+.th-mk.done .mk-r1 { stroke: color-mix(in srgb, var(--fg) 45%, transparent); stroke-width: 6px; }
+.th-mk.done .mk-r2 { stroke-width: 4px; }
+.th-mk.done .mk-f  { fill: var(--bg); stroke: var(--c); stroke-width: 2px; }
 .th-mk.retired { opacity: .5; }
-.th-mk.active {
-  top: 3px; width: 11px; height: 26px; margin-left: -5.5px; border-radius: 6px;
-  box-shadow: 0 0 0 2.5px var(--bg), 0 0 0 4px var(--fg), 0 2px 6px rgba(0,0,0,.3);
-}
-.th-mk.active.done { background: var(--bg); box-shadow: inset 0 0 0 3px var(--c), 0 0 0 2.5px var(--bg), 0 0 0 4px var(--fg); }
-#th-spectrum[data-open] .th-mk:not(.active) { top: 6px; height: 20px; }
+.th-mk.active { top: 1px; width: 15px; height: 30px; margin-left: -7.5px; }
+.th-mk.active svg { filter: drop-shadow(0 2px 3px rgba(0,0,0,.3)); }
+.th-mk.active .mk-r1 { stroke: var(--fg); stroke-width: 8px; }
+.th-mk.active .mk-r2 { stroke-width: 5px; }
+.th-mk.active.done .mk-f { stroke-width: 3px; }
+#th-spectrum[data-open] .th-mk:not(.active) { top: 4px; width: 12px; height: 24px; margin-left: -6px; }
 .th-mk.near:not(.active) { transform: scale(1.3); }
 #th-spectrum[data-moving] .th-mk.active { transform: scale(1.15); }
 
@@ -105,7 +112,7 @@
 .th-lb.near { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent); transform: translateY(-1px); }
 .th-lb-empty { padding: 8px 10px; font-size: 12px; color: var(--dim); }
 
-/* ── The thread header ────────────────────────────────────────────────────── */
+/* ── The crystal header ────────────────────────────────────────────────────── */
 
 #th-head {
   flex: none;
@@ -128,7 +135,9 @@
 .th-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #th-name.is-done .th-name-text::after { content: ' ✓'; color: var(--tc); }
 .th-caret { flex: none; color: var(--dim); display: flex; }
-.th-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--tc)); }
+/* The crystal's silhouette in its colour (the band marker's shape, small). */
+.th-dot { flex: none; width: 9px; height: 18px; background: var(--c, var(--tc));
+  clip-path: polygon(50% 0, 100% 25%, 100% 77.8%, 50% 100%, 0 77.8%, 0 25%); }
 #th-dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pending); }
 #th-dirty[hidden] { display: none; }
 
@@ -253,7 +262,7 @@
 
 .th-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 18vh; color: var(--fg-mut); }
 .th-empty p { margin: 0; }
-.th-empty-mark { font: 600 40px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); }
+.th-empty-mark { font: 500 40px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); }
 
 /* Edit in place */
 .th-c.editing { padding: 0; border: 0; background: none; }

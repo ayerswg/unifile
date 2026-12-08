@@ -22,7 +22,8 @@ import { fileURLToPath } from 'url';
 import { marked } from 'marked';
 import { GUIDE_MD } from '../src/upub/guide-content.js';
 import { GUIDE_MD as UDRAFT_GUIDE_MD } from '../src/udraft/guide-content.js';
-import { APPS, appMark, appName, faviconSvg } from './icons.mjs';
+import { APPS, appName, faviconSvg } from './icons.mjs';
+import { appMarkHtml } from '../src/core/brand.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -34,7 +35,7 @@ const rel = (p) => SITE.baseurl + p;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // types.yml ids → icons.mjs keys (which are DSL ids).
-const TYPE_TO_ICON = { markdown: 'markdown', mermaid: 'mermaid', upub: 'upub', abc: 'abcjs', udraft: 'udraft', slides: 'slides', spreadsheet: 'spreadsheet', notes: 'notes', threads: 'threads' };
+const TYPE_TO_ICON = { markdown: 'markdown', mermaid: 'mermaid', upub: 'upub', abc: 'abcjs', udraft: 'udraft', slides: 'slides', spreadsheet: 'spreadsheet', notes: 'notes', crystal: 'threads' };
 
 // Site favicon: the bare `{}`, black on white.
 const FAVICON = 'data:image/svg+xml,' + encodeURIComponent(faviconSvg());
@@ -148,7 +149,7 @@ function layoutHome(types) {
   const rows = types.map((t) => {
     const id = TYPE_TO_ICON[t.id];
     const name = APPS[id] ? appName(id) : t.title;     // {compose}
-    const mark = APPS[id] ? appMark(id) : '{}';        // {♪}
+    const mark = APPS[id] ? appMarkHtml(id) : '{}';    // {♪} (HTML: {crystal}'s mark is a drawing)
     const hub = t.id === 'markdown' ? '/get/' : `/${t.id}/`;
     const dlName = (t.download || '').split('/').pop();
     // What it edits (the install modal's "Install Markdown" heading too).
@@ -156,7 +157,7 @@ function layoutHome(types) {
     // The intro already says FULLY OFFLINE — drop the taglines' redundant suffix.
     const desc = (t.tagline || '').replace(/\s*[—-]\s*(fully\s+)?offline\.?\s*$/i, '.');
     return `<li class="app">
-  <a class="app-name" href="${rel(hub)}" title="About ${esc(name)}"><span class="app-icon">${esc(mark)}</span><strong>${esc(name)}</strong></a> ${esc(kind)} — ${esc(desc)}
+  <a class="app-name" href="${rel(hub)}" title="About ${esc(name)}"><span class="app-icon">${mark}</span><strong>${esc(name)}</strong></a> ${esc(kind)} — ${esc(desc)}
   <span class="app-links"><button class="link" data-install data-app="${esc(name)}"
       data-pwa="${rel(t.pwa)}" data-dl="${rel(t.download)}">Install</button>
     <span class="sep">·</span> <a href="${rel(t.pwa)}">Open</a>
@@ -216,12 +217,12 @@ function renderLauncher(t) {
   if (!t) return '<p>(unknown type)</p>';
   const id = TYPE_TO_ICON[t.id];
   const name = APPS[id] ? appName(id) : t.title;
-  const mark = APPS[id] ? appMark(id) : '{}';
+  const mark = APPS[id] ? appMarkHtml(id) : '{}';
   const feats = (t.features || []).map(f => `<li>${esc(f)}</li>`).join('\n');
   const dlName = (t.download || '').split('/').pop();
   return `<div class="launcher">
   <div class="launch-identity">
-    <span class="launch-icon">${esc(mark)}</span>
+    <span class="launch-icon">${mark}</span>
     <div>
       <div><strong>${esc(name)}</strong></div>
       <p class="launch-tagline"><em>${esc(t.tagline || '')}</em></p>

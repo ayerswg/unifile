@@ -34,7 +34,7 @@
 
 import { state } from './state.js';
 import { shortHash } from '../core/hash.js';
-import { appMark } from '../core/brand.js';
+import { appMarkHtml } from '../core/brand.js';
 import { listMenuActions, GROUP_LABELS, MENU_GROUPS, esc } from './actions.js';
 
 const PANES = ['library', 'history', 'editor', 'render'];
@@ -166,7 +166,7 @@ export class PaneSwitch {
       n.title.innerHTML = `<span class="ps-diff-role">L</span> ${esc(L)} <span class="ps-diff-arrow">↔</span> <span class="ps-diff-role">R</span> ${esc(R)}`;
     } else {
       n.mark.hidden = false;
-      n.mark.textContent = appMark(state.data?.dslType ?? 'markdown');
+      n.mark.innerHTML = appMarkHtml(state.data?.dslType ?? 'markdown');
       n.title.className = 'ps-title';
       n.title.textContent = state.title;
     }

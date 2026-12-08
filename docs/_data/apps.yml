@@ -56,11 +56,11 @@
   pinned: true
   excerpt: Connected notes — [[links]], backlinks, block embeds, a graph view and highlighted search.
 
-- title: "{threads}"
-  url: /threads/
+- title: "{crystal}"
+  url: /crystal/
   kind: app
   pinned: true
-  excerpt: Long-running tasks as timestamped threads, ranked along a colour spectrum — with task lists.
+  excerpt: Long-running tasks as timestamped crystals, ranked along a colour spectrum — with task lists.
 
 # ── Direct links (searchable) ──
 - title: "{document} — download (.html)"
@@ -143,12 +143,12 @@
   kind: pwa
   excerpt: Install {notes} as an offline notes app.
 
-- title: "{threads} — download (.html)"
+- title: "{crystal} — download (.html)"
   url: /dl/unifile.thr.html
   kind: download
-  excerpt: Standalone single-file task-threads app; save and open offline.
+  excerpt: Standalone single-file {crystal} task app; save and open offline.
 
-- title: "{threads} — install (PWA)"
+- title: "{crystal} — install (PWA)"
   url: /pwa-thr/
   kind: pwa
-  excerpt: Install {threads} as an offline task-threads app.
+  excerpt: Install {crystal} as an offline long-running-tasks app.

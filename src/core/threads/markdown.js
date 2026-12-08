@@ -1,5 +1,5 @@
 /**
- * {threads} — the comments' Markdown (pure, no DOM; test/threads.test.mjs).
+ * {crystal} — the comments' Markdown (pure, no DOM; test/threads.test.mjs).
  *
  * Deliberately small: paragraphs (a single newline is a line break), **bold**,
  * *italic* / _italic_, ~~strike~~, `code`, fenced code, > quotes, - / 1. lists,

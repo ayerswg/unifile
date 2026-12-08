@@ -15,7 +15,7 @@
  *                         supplies the favicon there)
  */
 
-import { APPS, appMark, appName } from '../src/core/brand.js';
+import { APPS, appMark, appName, appShapePath, CRYSTAL } from '../src/core/brand.js';
 
 export { APPS, appMark, appName };
 
@@ -47,13 +47,20 @@ export function iconSvg(id, { size = 96, fg = 'currentColor', bg = null, pad = 0
   // Three mono cells ({, glyph, }) at 0.6em advance each ≈ 1.8em wide; 46px
   // fills ~83px of the 96px tile, leaving iOS's squircle mask a safe margin.
   const fontSize = 46;
+  const font = `font-family="${ICON_FONT.replace(/"/g, '&quot;')}" font-size="${fontSize}" font-weight="500" fill="${fg}"`;
+  const shape = appShapePath(id);
+  // A drawn mark ({crystal}): the braces as text in their own mono cells, the
+  // drawing in the middle cell — 0.6em wide, a little under 1em tall so it
+  // matches the braces' height.
+  const inner = shape
+    ? `<text x="${48 - 0.6 * fontSize}" y="48" text-anchor="middle" dominant-baseline="central" ${font}>{</text>`
+      + `<text x="${48 + 0.6 * fontSize}" y="48" text-anchor="middle" dominant-baseline="central" ${font}>}</text>`
+      + `<g transform="translate(48 48) scale(${(fontSize * 0.98) / CRYSTAL.h}) translate(${-CRYSTAL.w / 2} ${-CRYSTAL.h / 2})">`
+      + `<path d="${shape}" fill="none" stroke="${fg}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></g>`
+    : `<text x="48" y="48" text-anchor="middle" dominant-baseline="central" ${font} xml:space="preserve">${_escXml(mark)}</text>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 96 96">`
     + (bg ? `<rect width="96" height="96" fill="${bg}"/>` : '')
-    + `<g transform="translate(${shift} ${shift}) scale(${scale})">`
-    + `<text x="48" y="48" text-anchor="middle" dominant-baseline="central"`
-    + ` font-family="${ICON_FONT.replace(/"/g, '&quot;')}" font-size="${fontSize}" font-weight="500" fill="${fg}"`
-    + ` xml:space="preserve">${_escXml(mark)}</text>`
-    + `</g></svg>`;
+    + `<g transform="translate(${shift} ${shift}) scale(${scale})">${inner}</g></svg>`;
 }
 
 /** Site favicon: the bare `{}` on white. */

@@ -28,7 +28,7 @@
 
 import { state } from './state.js';
 import { VCS } from '../core/vcs.js';
-import { appMark, appName } from '../core/brand.js';
+import { appMarkHtml, appName } from '../core/brand.js';
 import { isSavedToDevice, searchRecords } from '../core/library.js';
 import { esc } from './actions.js';
 import { formatShortcut } from '../core/keys.js';
@@ -88,7 +88,7 @@ export class LibraryPane {
       this.el.innerHTML = `
         <div class="lib">
           <div class="lib-head">
-            <span class="lib-title"><span class="lib-mark">${esc(appMark(app))}</span> Documents</span>
+            <span class="lib-title"><span class="lib-mark">${appMarkHtml(app)}</span> Documents</span>
             <button type="button" class="lib-new" data-act="create" title="New document (you name it; the name is fixed)">+ New</button>
             <button type="button" class="lib-back" data-act="close" aria-label="Hide the documents" title="Hide the documents (${formatShortcut('Mod-Shift-l')})">${_iconBack()}</button>
           </div>

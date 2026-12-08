@@ -1,5 +1,5 @@
 /**
- * {threads} — app shell.
+ * {crystal} (build id `threads`) — app shell.
  *
  * Long-running tasks followed to their end: each THREAD is a timestamped run
  * of comments (simple Markdown, pasted images, `[ ]` tasks), and every thread
@@ -47,6 +47,7 @@ import {
 } from '../core/threads/model.js';
 import { renderComment, inline, esc } from '../core/threads/markdown.js';
 import { Composer } from './composer.js';
+import { appMarkHtml, CRYSTAL } from '../core/brand.js';
 
 const VERSION = BUILD.version;
 const BUILT = BUILD.built || 'dev';
@@ -62,22 +63,34 @@ const ICONS = {
   caret: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
 };
 
+/**
+ * A band marker = the crystal's silhouette (the {crystal} mark's outline): the
+ * crystal's own colour inside a page-colour ring and a text-colour ring, so it
+ * reads on any part of the band.  Three passes of the same path — outer ring,
+ * inner ring, fill — with non-scaling strokes, so the rings stay in px at
+ * every marker size (the CSS sets the widths per state).
+ */
+const MARKER_SVG = (() => {
+  const p = (cls) => `<path class="${cls}" d="${CRYSTAL.outline}" vector-effect="non-scaling-stroke"/>`;
+  return `<svg viewBox="3 2 18 36" preserveAspectRatio="none" aria-hidden="true">${p('mk-r1')}${p('mk-r2')}${p('mk-f')}</svg>`;
+})();
+
 function seedText(now = Date.now()) {
   const m = parse('');
   const t = addThread(m, { name: 'Welcome', spectrum: 0.18, now: now - 60000 });
-  addComment(t, `This is a **thread** — a running log for something you are seeing through to the end. Every note gets a time stamp.
+  addComment(t, `This is a **crystal** — a running log for something you are seeing through to the end. Every note gets a time stamp.
 
-- The **colour band** at the top holds all your threads. Red on the left matters most, violet on the right least.
-- Hover the band (or slide a finger along it) to see every thread's name; let go on one to open it.
-- **Drag this thread's marker** along the band to re-rank it — its colour follows.`, now - 60000);
+- The **colour band** at the top holds all your crystals. Red on the left matters most, violet on the right least.
+- Hover the band (or slide a finger along it) to see every crystal's name; let go on one to open it.
+- **Drag this crystal's marker** along the band to re-rank it — its colour follows.`, now - 60000);
   addComment(t, `Tasks live inside notes:
 
-- [x] open {threads}
+- [x] open {crystal}
 - [ ] tap a box to tick it off
 - [ ] switch to **Tasks** (top right) to see what is left — tap a task there to jump back here
 
 Paste an image straight into the box below, or select a word and paste a link to turn it into a link. **Aa** shows the formatting buttons.`, now - 30000);
-  addComment(t, 'When a thread is done, open its menu (tap its name) → **Complete**. It stays on the band, faded, for three full days, then moves to the archive.', now);
+  addComment(t, 'When a crystal is done, open its menu (tap its name) → **Complete**. It stays on the band, faded, for three full days, then moves to the archive.', now);
   return serialize(m);
 }
 
@@ -126,8 +139,8 @@ export class ThreadsApp {
     this.data = data;
     this.vcs = new VCS(data);
     this.vcs.detachedHead = null;
-    if (!data.apiName) data.apiName = 'threads';          // one document per device: no name to ask for
-    this.title = !data.title || data.title === 'Untitled' ? 'Threads' : data.title;
+    if (!data.apiName) data.apiName = 'crystal';          // one document per device: no name to ask for
+    this.title = !data.title || data.title === 'Untitled' || data.title === 'Threads' ? 'Crystals' : data.title;   // 'Threads' = the app's old name
     document.title = this.title;
     let text = data.currentContent ?? this.vcs.headContent ?? '';
     if (first && !text && !this.vcs.headHash) text = seedText();
@@ -223,17 +236,17 @@ export class ThreadsApp {
     root.className = 'wr-app th-app';
     root.innerHTML = `
       <div id="th-spectrum">
-        <div id="th-band" title="Threads — hover to see them, drag the open one to re-rank">
+        <div id="th-band" title="Crystals — hover to see them, drag the open one to re-rank">
           <div class="th-band-grad"></div>
           <div class="th-markers"></div>
         </div>
         <div id="th-labels"></div>
       </div>
       <header id="th-head">
-        <button id="th-name" aria-label="Thread menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
+        <button id="th-name" aria-label="Crystal menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
         <span id="th-dirty" title="Not saved to the device" hidden></span>
         <div class="th-seg" role="tablist">
-          <button data-view="thread" role="tab">Thread</button>
+          <button data-view="thread" role="tab">Crystal</button>
           <button data-view="tasks" role="tab">Tasks <b class="th-count"></b></button>
         </div>
         <button id="th-menu" class="wr-icon-btn" title="Menu" aria-label="Menu">${ICONS.dots}</button>
@@ -300,7 +313,7 @@ export class ThreadsApp {
   _renderHead() {
     const t = this.active;
     const name = document.querySelector('#th-name .th-name-text');
-    name.textContent = t ? t.name : 'Start a thread';
+    name.textContent = t ? t.name : 'Start a crystal';
     document.getElementById('th-name').classList.toggle('is-done', !!t?.done);
     const counts = t ? taskCounts(t) : { open: 0, total: 0 };
     document.querySelector('.th-count').textContent = counts.open ? String(counts.open) : '';
@@ -360,7 +373,7 @@ export class ThreadsApp {
     const threads = this._bandThreads();
     marks.innerHTML = threads.map(t => {
       const cls = ['th-mk', t === this.active ? 'active' : '', t.done ? 'done' : '', isRetired(t) ? 'retired' : ''].join(' ');
-      return `<span class="${cls}" data-key="${t.opened}" style="left:${(t.spectrum * 100).toFixed(2)}%;--c:${colorAt(t.spectrum, dark)}"></span>`;
+      return `<span class="${cls}" data-key="${t.opened}" style="left:${(t.spectrum * 100).toFixed(2)}%;--c:${colorAt(t.spectrum, dark)}">${MARKER_SVG}</span>`;
     }).join('');
     if (document.getElementById('th-spectrum').hasAttribute('data-open')) this._renderLabels();
   }
@@ -371,7 +384,7 @@ export class ThreadsApp {
     const dark = this._isDark();
     const threads = this._bandThreads();
     if (!threads.length) {
-      wrap.innerHTML = '<div class="th-lb-empty">No threads yet — double-click the band or use ⋯ → New thread</div>';
+      wrap.innerHTML = '<div class="th-lb-empty">No crystals yet — double-click the band or use ⋯ → New crystal</div>';
       wrap.style.height = '';
       return;
     }
@@ -521,9 +534,9 @@ export class ThreadsApp {
   _emptyHtml() {
     const archived = this.model.threads.filter(t => isRetired(t)).length;
     return `<div class="th-empty">
-      <p class="th-empty-mark">{≋}</p>
-      <p>No open threads.</p>
-      <button class="wr-primary" data-act="new-thread">Start a thread</button>
+      <p class="th-empty-mark">${appMarkHtml(APP)}</p>
+      <p>No open crystals.</p>
+      <button class="wr-primary" data-act="new-thread">Start a crystal</button>
       ${archived ? `<button class="wr-lib-link" data-act="all-threads">${archived} in the archive</button>` : ''}
     </div>`;
   }
@@ -569,14 +582,14 @@ export class ThreadsApp {
       </div></div>`;
     if (!shown.length) {
       const msg = !all.length
-        ? 'No tasks in this thread yet. Add one below — every line is a task.'
+        ? 'No tasks in this crystal yet. Add one below — every line is a task.'
         : 'Nothing left to do here. ✓';
       return bar + `<div class="th-hint">${msg}</div>`;
     }
     return bar + '<ul class="th-tlist">' + shown.map(x => `
       <li class="th-trow${x.done ? ' done' : ''}" data-at="${x.at}" data-task="${x.nth}">
         <button class="th-check" type="button" data-task="${x.nth}" role="checkbox" aria-checked="${x.done}" aria-label="${x.done ? 'Done' : 'To do'}"></button>
-        <button class="th-tjump" data-act="jump" title="Show this task in the thread">
+        <button class="th-tjump" data-act="jump" title="Show this task in the crystal">
           <span class="th-task-text">${inline(x.text, { imageSrc: this._imageSrc }) || '<i>(empty)</i>'}</span>
           <span class="th-tmeta">${esc(fmtDay(x.at))} · ${esc(fmtTime(x.at))} ↗</span>
         </button>
@@ -825,14 +838,14 @@ export class ThreadsApp {
   _newThreadSheet(at = null) {
     const value = at ?? openSpot(onBand(this.model.threads));
     const modal = this._openSheet(`
-      <div class="wr-sheet-head">New thread</div>
+      <div class="wr-sheet-head">New crystal</div>
       <div class="wr-sheet-body">
         <label class="wr-field">Short name
           <input id="th-new-name" type="text" maxlength="${NAME_MAX}" placeholder="e.g. Roof, Visa, Q1 taxes" autocomplete="off" enterkeyhint="done">
         </label>
         <div class="wr-field">Importance — tap or drag along the band</div>
         ${this._pickerHtml(value)}
-        <div class="th-sheet-actions"><button class="wr-primary" id="th-new-go">Start thread</button></div>
+        <div class="th-sheet-actions"><button class="wr-primary" id="th-new-go">Start crystal</button></div>
       </div>`);
     const get = this._bindPicker(modal, (v) => { modal.querySelector('.th-pick-handle').style.background = colorAt(v, this._isDark()); });
     modal.querySelector('.th-pick-handle').style.background = colorAt(value, this._isDark());
@@ -862,11 +875,11 @@ export class ThreadsApp {
       <div class="wr-menu">
         <button data-m="rename">Rename…</button>
         <button data-m="rank">Re-rank on the spectrum…</button>
-        ${t.done ? '<button data-m="reopen">Reopen thread</button>' : '<button data-m="done">✓ Complete thread</button>'}
-        <button data-m="delete" class="th-danger">Delete thread…</button>
+        ${t.done ? '<button data-m="reopen">Reopen crystal</button>' : '<button data-m="done">✓ Complete crystal</button>'}
+        <button data-m="delete" class="th-danger">Delete crystal…</button>
         <hr>
-        <button data-m="all">All threads</button>
-        <button data-m="new">New thread</button>
+        <button data-m="all">All crystals</button>
+        <button data-m="new">New crystal</button>
       </div>`);
     modal.addEventListener('click', (e) => {
       const m = e.target.closest('[data-m]')?.dataset.m;
@@ -886,7 +899,7 @@ export class ThreadsApp {
 
   _renameThread() {
     const t = this.active;
-    const n = (window.prompt(`Thread name (up to ${NAME_MAX} characters):`, t.name) ?? '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+    const n = (window.prompt(`Crystal name (up to ${NAME_MAX} characters):`, t.name) ?? '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
     if (!n || n === t.name) return;
     t.name = n;
     this._changed({ body: false });
@@ -901,7 +914,7 @@ export class ThreadsApp {
       <div class="wr-sheet-head">Re-rank “${esc(t.name)}”</div>
       <div class="wr-sheet-body">
         ${this._pickerHtml(t.spectrum, t)}
-        <p class="th-mut th-small">Tip: you can also drag the thread's marker along the band at the top.</p>
+        <p class="th-mut th-small">Tip: you can also drag the crystal's marker along the band at the top.</p>
         <div class="th-sheet-actions"><button class="wr-lib-link" id="th-rank-cancel">Cancel</button><button class="wr-primary" id="th-rank-go">Done</button></div>
       </div>`);
     this._bindPicker(modal, (v) => { t.spectrum = v; this._applyColor(); this._renderBand(); });
@@ -919,7 +932,7 @@ export class ThreadsApp {
 
   _deleteThread() {
     const t = this.active;
-    if (!confirm(`Delete the thread “${t.name}” and its ${t.comments.length} notes? (Saved versions keep it.)`)) return;
+    if (!confirm(`Delete the crystal “${t.name}” and its ${t.comments.length} notes? (Saved versions keep it.)`)) return;
     this.model.threads = this.model.threads.filter(x => x !== t);
     this.active = onBand(this.model.threads)[0] ?? null;
     this.view = 'thread';
@@ -945,10 +958,10 @@ export class ThreadsApp {
     };
     const sec = (title, list) => list.length ? `<h4 class="th-sec">${title}</h4>${list.map(row).join('')}` : '';
     const modal = this._openSheet(`
-      <div class="wr-sheet-head wr-lib-head"><span>Threads</span><button class="wr-primary wr-lib-new" data-act="new">+ New</button></div>
+      <div class="wr-sheet-head wr-lib-head"><span>Crystals</span><button class="wr-primary wr-lib-new" data-act="new">+ New</button></div>
       <div class="wr-sheet-body th-threads">
         ${sec('Open', open)}${sec('Completed — on the band for three days', done)}${sec('Archive', archived)}
-        ${all.length ? '' : '<div class="wr-clean">No threads yet.</div>'}
+        ${all.length ? '' : '<div class="wr-clean">No crystals yet.</div>'}
       </div>`, 'tall');
     modal.addEventListener('click', (e) => {
       if (e.target.closest('[data-act="new"]')) { this._closeSheet(); this._newThreadSheet(); return; }
@@ -989,10 +1002,10 @@ export class ThreadsApp {
     const lib = this.lib;
     const desktop = matchMedia('(pointer: fine)').matches;
     const modal = this._openSheet(`
-      <div class="wr-sheet-head">{threads}</div>
+      <div class="wr-sheet-head">{crystal}</div>
       <div class="wr-menu">
-        <button data-act="new-thread">New thread</button>
-        <button data-act="threads">All threads</button>
+        <button data-act="new-thread">New crystal</button>
+        <button data-act="threads">All crystals</button>
         <hr>
         <button data-act="save"${lib.needsSave && lib.nextVersion ? '' : ' disabled'}>Save a copy${lib.nextVersion ? ` <span class="wr-menu-ver">${lib.nextVersion}</span>` : ''} to device${lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
         ${lib.nextMajor ? `<button data-act="save-major">Save as new major <span class="wr-menu-ver">${lib.nextMajor}</span></button>` : ''}
@@ -1034,8 +1047,8 @@ export class ThreadsApp {
     if (!picked) return;
     const text = picked.data ? String(picked.data.currentContent ?? '') : picked.text;
     const m = parse(text);
-    if (!m.threads.length) { this._toast(`No threads in ${picked.fileName}`); return; }
-    if (!confirm(`Replace your threads with the ${m.threads.length} in “${picked.fileName}”? (Your current threads stay in History if you saved them.)`)) return;
+    if (!m.threads.length) { this._toast(`No crystals in ${picked.fileName}`); return; }
+    if (!confirm(`Replace your crystals with the ${m.threads.length} in “${picked.fileName}”? (Your current crystals stay in History if you saved them.)`)) return;
     if (picked.data?.assets) this.data.assets = { ...this.data.assets, ...picked.data.assets };
     this.setContent(serialize(m));
     this._toast(`Restored from ${picked.fileName}`);
@@ -1045,7 +1058,7 @@ export class ThreadsApp {
     const modal = this._openSheet(`
       <div class="wr-sheet-head wr-lib-head"><span>The text</span><button class="wr-primary wr-lib-new" id="th-src-apply">Apply</button></div>
       <div class="wr-sheet-body th-src"><textarea spellcheck="false" autocapitalize="off" autocorrect="off">${esc(this.content)}</textarea>
-      <p class="th-mut th-small"><code># Name</code> opens a thread, <code>spectrum:</code> / <code>opened:</code> / <code>done:</code> under it set its place and times, <code>## &lt;time&gt;</code> opens a note.</p></div>`, 'tall');
+      <p class="th-mut th-small"><code># Name</code> opens a crystal, <code>spectrum:</code> / <code>opened:</code> / <code>done:</code> under it set its place and times, <code>## &lt;time&gt;</code> opens a note.</p></div>`, 'tall');
     modal.querySelector('#th-src-apply').addEventListener('click', () => {
       const text = modal.querySelector('textarea').value;
       this._closeSheet();
@@ -1098,7 +1111,7 @@ export class ThreadsApp {
       if (!btn) return;
       const hash = btn.dataset.hash;
       if (hash === this.vcs.headHash && !this.isDirty) { this._closeSheet(); return; }
-      if (!confirm('Restore this version? Your current threads stay in history only if saved.')) return;
+      if (!confirm('Restore this version? Your current crystals stay in history only if saved.')) return;
       this.setContent(this.vcs.getContentAt(hash));
       this._closeSheet();
       this._toast('Restored — save to keep it');
@@ -1107,13 +1120,13 @@ export class ThreadsApp {
 
   // ── Export ────────────────────────────────────────────────────────────────
 
-  _slug() { return (this.title || 'threads').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'threads'; }
+  _slug() { return (this.title || 'crystal').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'crystal'; }
 
   _openExport() {
     const modal = this._openSheet(`
       <div class="wr-sheet-head">Export</div>
       <div class="wr-menu">
-        <button data-act="md">Text (.md) — every thread, as written</button>
+        <button data-act="md">Text (.md) — every crystal, as written</button>
         <button data-act="html">Web page (.html) — readable, images included</button>
         ${IS_QUINE ? '<button data-act="quine">Save a copy (.html) — app + document in one file</button>' : ''}
       </div>`);
@@ -1190,9 +1203,9 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
     const modal = this._openSheet(`
       <div class="wr-sheet-head">About</div>
       <div class="wr-sheet-body">
-        <p><b>{threads}</b> v${esc(VERSION)}
+        <p><b>{crystal}</b> v${esc(VERSION)}
           <span class="wr-mut">· build ${esc(BUILT)}${COMMIT ? ` · ${esc(COMMIT)}${COMMIT_AT ? ` (${esc(formatCommitAt(COMMIT_AT))})` : ''}` : ''}${isDevChannel() ? ' · dev channel — every push updates' : ''}</span></p>
-        <p class="wr-mut">${IS_QUINE ? 'Single-file mode — the threads and the app live in one .html file.' : 'App mode — your threads are stored on this device (IndexedDB).'}</p>
+        <p class="wr-mut">${IS_QUINE ? 'Single-file mode — the crystals and the app live in one .html file.' : 'App mode — your crystals are stored on this device (IndexedDB).'}</p>
         <p class="wr-mut">Fully offline. Nothing leaves your device. <br>unifile.app</p>
         ${canUpdate ? '<button id="wr-update-btn" class="wr-primary">Check for updates</button><div id="wr-update-status" class="wr-mut"></div>' : ''}
       </div>`);
@@ -1251,7 +1264,7 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
     try { window.resizeTo(w, h); } catch { /* not allowed */ }
     if (tell) setTimeout(() => {
       if (Math.abs(window.outerWidth - before) < 4 && before > w + 20) {
-        this._toast('This browser won’t let a tab resize itself — install {threads} (or drag the window narrow) for the tall, thin layout.', { duration: 6000 });
+        this._toast('This browser won’t let a tab resize itself — install {crystal} (or drag the window narrow) for the tall, thin layout.', { duration: 6000 });
       }
     }, 300);
   }
@@ -1428,21 +1441,21 @@ async function encodeImage(file) {
 }
 
 const GUIDE_HTML = `
-<h2>Threads</h2>
-<p>A thread follows one long-running thing — a repair, an application, a project — to its end, as a log of time-stamped notes.
+<h2>Crystals</h2>
+<p>A crystal follows one long-running thing — a repair, an application, a project — to its end, as a log of time-stamped notes.
 Any number can be open at once.</p>
 <h2>The spectrum</h2>
 <ul>
-<li>The colour band at the top holds every thread: <b>red on the left matters most</b>, violet on the right least. The open thread wears its colour.</li>
+<li>The colour band at the top holds every crystal: <b>red on the left matters most</b>, violet on the right least. The open crystal wears its colour.</li>
 <li><b>Hover</b> the band (or slide a finger along it) to see all the names; release on one, or click its name, to open it.</li>
-<li><b>Drag the open thread's marker</b> along the band to re-rank it — or tap its name → Re-rank.</li>
-<li><b>Double-click</b> an empty spot of the band to start a thread there. <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> step between threads.</li>
+<li><b>Drag the open crystal's marker</b> along the band to re-rank it — or tap its name → Re-rank.</li>
+<li><b>Double-click</b> an empty spot of the band to start a crystal there. <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> step between crystals.</li>
 </ul>
 <h2>Notes</h2>
 <ul>
 <li>Write in the box at the bottom like a chat message. <b>Aa</b> shows the formatting buttons — bold, italic, strike, link, lists, tasks, quote, code.</li>
 <li>Or type it: <code>*bold*</code> <code>_italic_</code> <code>~strike~</code> <code>\`code\`</code>, and at the start of a line <code>- </code> <code>1. </code> <code>[] </code> <code>&gt; </code> <code>\`\`\`</code> — it turns into formatting as you type.</li>
-<li><b>Paste an image</b> straight into the box (or use the picture button) — it is kept with the threads, not in the text.</li>
+<li><b>Paste an image</b> straight into the box (or use the picture button) — it is kept with the crystals, not in the text.</li>
 <li><b>Select some text and paste a URL</b> to turn the text into a link.</li>
 <li>On a computer <kbd>Enter</kbd> sends and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line; on a phone <kbd>Enter</kbd> is a new line and the arrow sends.
 <kbd>↑</kbd> in an empty box edits your last note. A note's ⋯ edits or deletes it. The arrows on the right jump to the top or the latest.</li>
@@ -1450,9 +1463,9 @@ Any number can be open at once.</p>
 <h2>Tasks</h2>
 <ul>
 <li>Use the task-list button (or type <code>[] </code> at the start of a line) to make tasks; tick a box to close it.</li>
-<li><b>Tasks</b> (top right, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the thread's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
+<li><b>Tasks</b> (top right, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the crystal's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
 </ul>
 <h2>Completing</h2>
-<p>Tap the thread's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All threads), where you can still read or reopen it.</p>
+<p>Tap the crystal's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All crystals), where you can still read or reopen it.</p>
 <h2>Saving</h2>
-<p>Everything is remembered on this device as you go — there is one set of threads per device. <b>Save a copy</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes them out as a plain-text file, <code>threads-A00.uni</code>, <code>threads-A01.uni</code>… and keeps the version in History; <b>Restore from a file</b> brings a copy back.</p>`;
+<p>Everything is remembered on this device as you go — there is one set of crystals per device. <b>Save a copy</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes them out as a plain-text file, <code>crystals-A00.uni</code>, <code>crystals-A01.uni</code>… and keeps the version in History; <b>Restore from a file</b> brings a copy back.</p>`;

@@ -1,5 +1,5 @@
 /**
- * {threads} — the note composer: a formatted message box the way Slack's
+ * {crystal} — the note composer: a formatted message box the way Slack's
  * works, so nobody types Markdown by hand.
  *
  * A contenteditable (`.th-ed`) + a toolbar row (`.th-tools`): image · Aa ·

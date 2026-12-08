@@ -1,8 +1,8 @@
 /**
- * {threads} — the document model (pure, no DOM; Node-tested in
+ * {crystal} — the document model (pure, no DOM; Node-tested in
  * test/threads.test.mjs).
  *
- * A {threads} document is plain text: any number of THREADS, each a short
+ * A {crystal} document is plain text: any number of THREADS, each a short
  * name, a place on the priority spectrum (0 = red, most important, on the
  * left … 1 = violet on the right), when it was opened and — once complete —
  * when it was done, followed by its timestamped COMMENTS in simple Markdown:

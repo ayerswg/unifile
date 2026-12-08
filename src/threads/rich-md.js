@@ -1,5 +1,5 @@
 /**
- * {threads} — the composer's DOM back to the notes' Markdown.
+ * {crystal} — the composer's DOM back to the notes' Markdown.
  *
  * The inverse of core/threads/markdown.js `editorHtml`, tolerant of whatever
  * a contenteditable makes of it (Chrome's divs, Safari's brs, `<b>` from

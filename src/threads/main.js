@@ -1,5 +1,5 @@
 /**
- * {threads} — entry point.
+ * {crystal} (build id `threads`) — entry point.
  *
  * Like {write} and {draft}, the threads variant ships its own shell (no
  * CodeMirror, no DSL registry): build.mjs points esbuild straight at this

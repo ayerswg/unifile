@@ -11,13 +11,18 @@ time to find. Keep it up to date as the design evolves.
 **The brand is `{…}` — curly braces in a monospaced font.** Every app has two
 spellings, both from the single source `src/core/brand.js` (`APPS`, `appName()`,
 `appMark()`): a *name* in braces (`{document}`, `{diagram}`, `{compose}`,
-`{write}`, `{draft}`, `{slides}`, `{spreadsheet}`, `{notes}`, `{threads}`) and a *mark* — one UTF-8 TEXT glyph (never an emoji) in
-braces (`{¶}`, `{◇}`, `{♪}`, `{✎}`, `{⌂}`, `{▭}`, `{▦}`, `{⊛}`, `{≋}`). The mark IS the app icon
-(`build/icons.mjs` renders it as SVG text; `gen-icons.mjs` rasterizes the PNGs),
+`{write}`, `{draft}`, `{slides}`, `{spreadsheet}`, `{notes}`, `{crystal}`) and a *mark* — one UTF-8 TEXT glyph (never an emoji) in
+braces (`{¶}`, `{◇}`, `{♪}`, `{✎}`, `{⌂}`, `{▭}`, `{▦}`, `{⊛}`) — except {crystal}, whose mark is a DRAWING between the
+braces (a faceted quartz crystal, `CRYSTAL` in brand.js: `outline` + `facets` path data in a 24×40 box = one mono cell;
+`APPS.threads.shape = 'crystal'`, no glyph). Show a mark with `appMarkHtml(id)` (escaped text, or the braces around an
+inline SVG); `appMark()` is the text fallback and reads `{}` for a drawn mark. The mark IS the app icon
+(`build/icons.mjs` renders it as SVG text — a drawn mark as two brace texts around the path; `gen-icons.mjs` rasterizes the PNGs),
 heads the phone title bar, and sits beside the name on the site. Build ids stay
 `markdown` / `mermaid` / `abcjs` / `upub` / `udraft` / `slides` / `spreadsheet` / `notes` / `threads`; "uPub"/"uDraft"/"uDoc"/
 "uDraw"/"uNote" in older comments and plans are the retired u-codenames of the
-same apps. Glyphs were picked for having no emoji presentation; action glyphs
+same apps, and {threads} is {crystal}'s former name (2026-12: build id, dslType, `thr`, `pwa-thr`, `src/threads/`,
+`core/threads/`, `threads.css`, the `th-` classes and the model's `threads`/`thread` identifiers deliberately kept — the
+installed PWA, its IndexedDB record and saved documents depend on them; only what the user reads says crystal). Glyphs were picked for having no emoji presentation; action glyphs
 that do (▶ ⏸ ⚙) get U+FE0E appended (`actions.js`).
 
 A **single-file, fully-offline** document editor with **built-in version history**
@@ -117,9 +122,9 @@ src/
   udraft/            The uDraft variant's own shell (see "uDraft")
     main.js, app.js, syntax.js, guide-content.js
   core/udraft/       uDraft's pure engine (Node-tested, no DOM): parse.js, layout.js, svg.js
-  threads/           The {threads} variant's own shell (see "{threads}"): main.js, app.js, composer.js (the
+  threads/           The {crystal} variant's own shell (build id `threads`, see "{crystal}"): main.js, app.js, composer.js (the
                      formatted note box), rich-md.js (its DOM → the notes' Markdown)
-  core/threads/      {threads}' pure core (Node-tested `test/threads.test.mjs`): model.js (text ⇄ threads, spectrum,
+  core/threads/      {crystal}'s pure core (Node-tested `test/threads.test.mjs`): model.js (text ⇄ threads, spectrum,
                      completion, tasks), markdown.js (the comments' small Markdown, paste-to-link)
   model/registry.js  Document "models" (flow | grid | spatial | timeline | graph) — chosen via front-matter `model:`
   layout/            Renderers for models + flow layouts (webpage/document/slides)
@@ -181,7 +186,7 @@ dist/                Build output (gitignored)
 esbuild, IIFE bundle, compile-time `define`s. Key flags/modes:
 
 - **Every content type is its own dedicated single-DSL build** (one DSL bundled in, no runtime plugins). There is no "universal" multi-DSL app and no drag-drop plugin system — both were removed.
-- `node build/build.mjs` (no flags) → builds **every** variant in `DSL_META`: `markdown`(md), `mermaid`(mer), `abcjs`(abc), `upub`(upub), `udraft`(dft), `slides`(sld), `spreadsheet`(sht), `notes`(nts), `threads`(thr). Output per variant: `dist/unifile.<abbrev>.html` (quine) + `dist/pwa-<abbrev>/` (PWA).
+- `node build/build.mjs` (no flags) → builds **every** variant in `DSL_META`: `markdown`(md), `mermaid`(mer), `abcjs`(abc), `upub`(upub), `udraft`(dft), `slides`(sld), `spreadsheet`(sht), `notes`(nts), `threads`(thr, = {crystal}). Output per variant: `dist/unifile.<abbrev>.html` (quine) + `dist/pwa-<abbrev>/` (PWA).
 - A variant can ship its **own shell** instead of the standard `ui/app.js` one: `DSL_META.<id>.entry` (module relative to `src/`) replaces the generated entry, `DSL_META.<id>.css` replaces `styles/app.css`. The `upub`, `udraft` and `threads` variants use this (see below) — no CodeMirror, no DSL registry, their own CSS.
 - `npm test` → `node --test test/**` — pure Node, no browser: the uDraft core, the library (`test/library.test.mjs`), page config, emoji, etc.
 - `--dsl=<variant>` → build just that one variant.
@@ -1432,14 +1437,16 @@ is **cross-file aware** — the first DSL that reads other documents. It bundles
   mentions, no databases / views, no graph export, no column windowing of the backlinks on huge
   workspaces; the index re-reads the library at most every 1.5 s during typing (fine for hundreds of notes).
 
-## {threads} (`src/threads/` + `src/core/threads/` + `src/styles/threads.css`, 2026-12)
+## {crystal} — formerly {threads} (`src/threads/` + `src/core/threads/` + `src/styles/threads.css`, 2026-12)
 
-Long-running tasks followed to their end (abbrev `thr`, dslType `threads`, mark `{≋}`). Its OWN shell like
+Long-running tasks followed to their end (abbrev `thr`, build id + dslType `threads`, mark = the drawn crystal). One
+log = a CRYSTAL in the UI (the code still says thread). The site page is `/crystal/` (types.yml id `crystal` →
+`TYPE_TO_ICON` → `threads`). Its OWN shell like
 {write}/{draft} (`DSL_META.threads.entry` = `threads/main.js`, css = `styles/threads.css`, which `@import`s
 upub.css for the shared wr-* sheets/toasts/library list/history), reusing `ShellLibrary` (`upub/library.js`)
 for its record + Save + History — but **ONE document per device** (the user's call): no document list, no back arrow,
-no "Documents"/"Rename document" in ⋯; `_loadDocument` names it `threads` (`data.apiName`) so Save never prompts and
-writes `threads-A00.uni`…; ⋯ → **Restore from a file…** (`_restoreFromFile`) replaces the threads with a picked copy as
+no "Documents"/"Rename document" in ⋯; `_loadDocument` names it `crystal` (`data.apiName`; a document named `threads`
+before the rename keeps that name — names are fixed at genesis) so Save never prompts and writes `crystal-A00.uni`…; ⋯ → **Restore from a file…** (`_restoreFromFile`) replaces the threads with a picked copy as
 an unsaved change (no new record). Single user: no authors on notes. Designed for a phone or a tall,
 THIN window: on a wide screen the app is a ≤ 520px centred column; an installed desktop app narrows its own
 window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
@@ -1498,8 +1505,11 @@ Narrow window retries and says so).
   `<img data-asset>`), a URL over a selection → `createLink`, anything else as plain text. Editing a note in place is a
   second `Composer` (`compact`: Cancel/Save; Esc cancels) mounted after each body render (`_mountEdit`; the in-progress
   value survives a redraw via `_editValue`). Drafts flush per thread (`_flushDraft`, on switch and on pagehide).
-- **Band markers** are the thread's own colour inside a page-colour ring and a text-colour ring, taller than the band —
-  white ticks vanished over the light yellow-greens (the user's "the white fades" report).
+- **Band markers** are the crystal's SILHOUETTE (`CRYSTAL.outline`, app.js `MARKER_SVG`): its own colour inside a
+  page-colour ring and a text-colour ring (the same path stroked twice under the fill, `vector-effect:
+  non-scaling-stroke` so the rings stay in px at every marker size), taller than the band — white ticks vanished over
+  the light yellow-greens (the user's "the white fades" report). Done = hollow. The header's `.th-dot` is the same
+  silhouette as a `clip-path` polygon.
 - **Notes (`core/threads/markdown.js`, pure):** a deliberately small Markdown — paragraphs (newline = `<br>`),
   bold/italic/strike/code, fences, quotes, lists, links (http/https/mailto only; `asUrl` also accepts
   `www.`/bare domains with a common TLD — `notes.txt` is not a URL), bare URLs, `![](asset)` images, tasks. ALL
