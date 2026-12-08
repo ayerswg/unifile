@@ -128,7 +128,7 @@ export function inline(text, opts = {}) {
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => {
     const uri = opts.imageSrc?.(src) ?? null;
     if (uri) return keep(`<img class="th-img" src="${esc(uri)}" alt="${esc(alt)}" data-asset="${esc(src)}" loading="lazy">`);
-    return keep(`<span class="th-img-missing">${esc(alt || src)}</span>`);
+    return keep(`<span class="th-img-missing" data-asset="${esc(src)}" data-alt="${esc(alt)}">${esc(alt || src)}</span>`);
   });
   // links
   s = s.replace(/\[((?:\\.|[^\]\\])+)\]\(([^)\s]+)\)/g, (m, label, href) => {
@@ -138,7 +138,7 @@ export function inline(text, opts = {}) {
     return keep(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`);
   });
   // \x escapes
-  s = s.replace(/\\([\\`*_[\]()#~!>-])/g, (_, c) => keep(esc(c)));
+  s = s.replace(/\\([\\`*_[\]()#~!>+.-])/g, (_, c) => keep(esc(c)));
   // bare URLs
   s = s.replace(/\bhttps?:\/\/[^\s<>"'\u0000]+[^\s<>"'.,;:!?)\]\u0000]/gi,
     (u) => keep(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`));
@@ -150,6 +150,62 @@ export function inline(text, opts = {}) {
     .replace(/(^|[^_\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<em>$2</em>')
     .replace(/~~(?=\S)([^~]+?)~~/g, '<del>$1</del>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, k) => slots[+k]);
+}
+
+/**
+ * The same Markdown as the composer's DOM (src/threads/rich-md.js turns it
+ * back): one `<div>` per line (a blank line = `<div><br></div>`), lists as
+ * `<ul>`/`<ol>`, tasks as `<ul class="th-ed-tasks">` with `data-done` on each
+ * `<li>` (the box is drawn by CSS), quotes, `<pre>` code, inline as
+ * `inline()` renders it (images keep `data-asset`).
+ */
+export function editorHtml(body, opts = {}) {
+  const lines = String(body ?? '').split('\n');
+  const out = [];
+  let list = null;
+  let quote = [];
+  const flushList = () => {
+    if (list) out.push(`<${list.tag}${list.tasks ? ' class="th-ed-tasks"' : ''}>${list.items.join('')}</${list.tag}>`);
+    list = null;
+  };
+  const flushQuote = () => {
+    if (quote.length) out.push(`<blockquote>${editorHtml(quote.join('\n'), { ...opts, noTasks: true })}</blockquote>`);
+    quote = [];
+  };
+  const cell = (s) => inline(s, opts) || '<br>';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*(```|~~~)/.test(line)) {
+      flushList(); flushQuote();
+      const code = [];
+      for (i++; i < lines.length && !/^\s*(```|~~~)/.test(lines[i]); i++) code.push(lines[i]);
+      out.push(`<pre>${esc(code.join('\n')) || '<br>'}</pre>`);
+      continue;
+    }
+    if (/^>\s?/.test(line)) { flushList(); quote.push(line.replace(/^>\s?/, '')); continue; }
+    flushQuote();
+    const task = !opts.noTasks && /^\s*(?:[-*+]\s+|\d+[.)]\s+)?\[([ xX])\](\s+|$)(.*)$/.exec(line);
+    if (task) {
+      if (!list || !list.tasks) { flushList(); list = { tag: 'ul', items: [], tasks: true }; }
+      list.items.push(`<li data-done="${task[1] !== ' '}">${cell(task[3])}</li>`);
+      continue;
+    }
+    const item = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (item) {
+      const tag = /\d/.test(item[1]) ? 'ol' : 'ul';
+      if (!list || list.tag !== tag || list.tasks) { flushList(); list = { tag, items: [] }; }
+      list.items.push(`<li>${cell(item[2])}</li>`);
+      continue;
+    }
+    if (list && /^\s{2,}\S/.test(line)) {
+      list.items[list.items.length - 1] = list.items[list.items.length - 1].replace(/<\/li>$/, `<br>${inline(line.trim(), opts)}</li>`);
+      continue;
+    }
+    flushList();
+    out.push(`<div>${cell(line)}</div>`);
+  }
+  flushList(); flushQuote();
+  return out.join('') || '<div><br></div>';
 }
 
 /** Plain text of a line of Markdown (search, previews, the band's tooltip). */

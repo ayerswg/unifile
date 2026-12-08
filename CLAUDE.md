@@ -117,7 +117,8 @@ src/
   udraft/            The uDraft variant's own shell (see "uDraft")
     main.js, app.js, syntax.js, guide-content.js
   core/udraft/       uDraft's pure engine (Node-tested, no DOM): parse.js, layout.js, svg.js
-  threads/           The {threads} variant's own shell (see "{threads}"): main.js, app.js
+  threads/           The {threads} variant's own shell (see "{threads}"): main.js, app.js, composer.js (the
+                     formatted note box), rich-md.js (its DOM → the notes' Markdown)
   core/threads/      {threads}' pure core (Node-tested `test/threads.test.mjs`): model.js (text ⇄ threads, spectrum,
                      completion, tasks), markdown.js (the comments' small Markdown, paste-to-link)
   model/registry.js  Document "models" (flow | grid | spatial | timeline | graph) — chosen via front-matter `model:`
@@ -1436,7 +1437,10 @@ is **cross-file aware** — the first DSL that reads other documents. It bundles
 Long-running tasks followed to their end (abbrev `thr`, dslType `threads`, mark `{≋}`). Its OWN shell like
 {write}/{draft} (`DSL_META.threads.entry` = `threads/main.js`, css = `styles/threads.css`, which `@import`s
 upub.css for the shared wr-* sheets/toasts/library list/history), reusing `ShellLibrary` (`upub/library.js`)
-for documents + Save + Open from device. Single user: no authors on notes. Designed for a phone or a tall,
+for its record + Save + History — but **ONE document per device** (the user's call): no document list, no back arrow,
+no "Documents"/"Rename document" in ⋯; `_loadDocument` names it `threads` (`data.apiName`) so Save never prompts and
+writes `threads-A00.uni`…; ⋯ → **Restore from a file…** (`_restoreFromFile`) replaces the threads with a picked copy as
+an unsaved change (no new record). Single user: no authors on notes. Designed for a phone or a tall,
 THIN window: on a wide screen the app is a ≤ 520px centred column; an installed desktop app narrows its own
 window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
 Narrow window retries and says so).
@@ -1462,14 +1466,34 @@ Narrow window retries and says so).
   after THREE FULL DAYS following the completion day (`retiresAt`: done Mon 14:00 → gone Fri 00:00), then
   `isRetired` → off the band, listed under ⋯ → All threads → Archive (still readable, reopenable). Nothing is
   deleted by retirement. The band re-renders hourly and on returning to the foreground.
+- **The composer is a formatted box, Slack's manners (`src/threads/composer.js`, 2026-12 — the user did not want to
+  type Markdown).** A contenteditable `.th-ed` + a tools row (image · **Aa** toggles the format buttons, persisted in
+  `localStorage uf_thr_format_bar`, default on with a fine pointer · B I S · link · bullets / numbers / tasks · quote ·
+  code · code block … send). What it holds is STORED AS THE SMALL MARKDOWN: `value` = `rich-md.js domToMarkdown`
+  (tolerant of execCommand's `<b>`/`<i>`/`<strike>`, styled spans, divs/brs; typed `*` `[` `` ` `` `_`-at-a-word-edge,
+  and line-start `- + > 1.` are ESCAPED so typed text stays literal; italic is written `_x_` because the renderer's
+  `**…**` cannot contain a `*`; ZWSPs dropped), setting it = core `editorHtml` (one `<div>` per line, tasks as
+  `ul.th-ed-tasks > li[data-done]` with a CSS box that ticks on a click in the li's left 26px). Round-trips verified in
+  Chromium for every construct. Keys: desktop Enter sends / Shift+Enter new line (`insertParagraph`, so a list grows
+  and an empty item leaves it; in `<pre>` a `\n`, an empty last line + Enter leaves the block); with a coarse pointer
+  only, Enter is a new line and the arrow sends; Ctrl/⌘+Enter always sends; ↑ in an empty box edits your last note
+  (`onEditLast`); Mod+B/I, Mod+Shift+X/U/C/7/8/9, Mod+Alt+Shift+C. Typing Markdown converts as you type (`_input`):
+  `*b*`/`**b**` bold (Slack's `*`), `_i_`, `~s~`/`~~s~~`, `` `c` `` on the closing mark (`insertHTML` + a ZWSP to
+  park the caret outside), and `- ` `* ` `1. ` `[] ` `[x] ` `> ` ```` ``` ```` at a line start. **Lists are built by
+  hand (`_list`/`_block`)** — `insertUnorderedList` MERGES the new list into an adjacent one (bullets typed under a
+  task list became tasks — real bug, found by the Playwright run). Paste: image files → assets (`_storeImages` →
+  `<img data-asset>`), a URL over a selection → `createLink`, anything else as plain text. Editing a note in place is a
+  second `Composer` (`compact`: Cancel/Save; Esc cancels) mounted after each body render (`_mountEdit`; the in-progress
+  value survives a redraw via `_editValue`). Drafts flush per thread (`_flushDraft`, on switch and on pagehide).
+- **Band markers** are the thread's own colour inside a page-colour ring and a text-colour ring, taller than the band —
+  white ticks vanished over the light yellow-greens (the user's "the white fades" report).
 - **Notes (`core/threads/markdown.js`, pure):** a deliberately small Markdown — paragraphs (newline = `<br>`),
   bold/italic/strike/code, fences, quotes, lists, links (http/https/mailto only; `asUrl` also accepts
   `www.`/bare domains with a common TLD — `notes.txt` is not a URL), bare URLs, `![](asset)` images, tasks. ALL
-  user text is escaped — no sanitiser needed. **Paste:** image files → document ASSETS (`data.assets`, as in
-  {slides}; rasters > 2000px downscaled; `paste-<stamp>.png` names) with `![](name)` at the caret; a URL pasted
-  over a selection → `[selection](url)` (`linkSelection`). Assets are pruned only at SAVE (`commit`), against
+  user text is escaped — no sanitiser needed. **Pasted images** are document ASSETS (`data.assets`, as in
+  {slides}; rasters > 2000px downscaled; `paste-<stamp>.png` names), referenced as `![](name)`. Assets are pruned only at SAVE (`commit`), against
   the text, the drafts and the serialized history — never on autosave (a pasted image in an unsent draft must
-  survive). Ctrl/⌘+Enter posts; a note's ⋯ = edit in place / copy / delete.
+  survive). A note's ⋯ = edit in place / copy / delete.
 - **Tasks:** `[ ]` / `[x]` at a line start, with or without a `-`/`1.` bullet (`tasksOf`, fences skipped);
   ticking a box rewrites that note's text (`toggleTask`) and patches the DOM in place (no scroll jump). The
   **Tasks** tab (Alt+T) lists the thread's tasks — To do / All — and tapping a task's text jumps to the thread

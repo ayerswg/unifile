@@ -10,8 +10,16 @@
  * Phone-first and built for a tall, thin window: one column, the band, a slim
  * thread header (name · Thread|Tasks · ⋯), the scroller and the composer.
  *
- * Shared with {write}/{draft}: upub.css (wr-* sheets, toasts, library list),
- * ShellLibrary (documents, Save = `<name>-A00.uni`, Open from device), the VCS
+ * ONE document per device: there is no document list and no back arrow — the
+ * shell still keeps its record through ShellLibrary (autosave, Save =
+ * `threads-A00.uni` backups, History), named `threads` from the start so a
+ * save never asks.  "Restore from a file" replaces the threads with a saved
+ * copy (an unsaved change until the next Save).
+ *
+ * Notes are written in a formatted box (composer.js, Slack's manners) and
+ * stored as the small Markdown (core/threads/markdown.js).
+ *
+ * Shared with {write}/{draft}: upub.css (wr-* sheets, toasts), the VCS
  * history, the iOS viewport rules (see CLAUDE.md "Mobile / iOS").  The text is
  * the document (core/threads/model.js); the app keeps the parsed model and
  * writes the canonical text back after every change.
@@ -28,6 +36,7 @@ import {
   saveDraft, loadDraft, clearDraft,
 } from '../core/storage.js';
 import { ShellLibrary } from '../upub/library.js';
+import { pickDocumentFromDevice } from '../core/device-file.js';
 import { VCS } from '../core/vcs.js';
 import { shortHash } from '../core/hash.js';
 import { assetDataUri, assetNameFor, uniqueAssetName, parseDataUri, pruneAssets } from '../core/assets.js';
@@ -36,7 +45,8 @@ import {
   parse, serialize, sortThreads, onBand, isRetired, retiresAt, findThread, addThread, addComment,
   toggleTask, threadTasks, taskCounts, colorAt, spectrumGradient, openSpot, NAME_MAX,
 } from '../core/threads/model.js';
-import { renderComment, inline, linkSelection, plainText, esc } from '../core/threads/markdown.js';
+import { renderComment, inline, esc } from '../core/threads/markdown.js';
+import { Composer } from './composer.js';
 
 const VERSION = BUILD.version;
 const BUILT = BUILD.built || 'dev';
@@ -46,10 +56,7 @@ const APP = 'threads';
 const MAX_EDGE = 2000;
 
 const ICONS = {
-  back: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   dots: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
-  image: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/></svg>',
-  send: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   top: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5h12M12 20V9M7 14l5-5 5 5"/></svg>',
   bottom: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19h12M12 4v11M7 10l5 5 5-5"/></svg>',
   caret: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
@@ -69,7 +76,7 @@ function seedText(now = Date.now()) {
 - [ ] tap a box to tick it off
 - [ ] switch to **Tasks** (top right) to see what is left — tap a task there to jump back here
 
-Paste an image straight into the box below, or select a word and paste a link to turn it into a link.`, now - 30000);
+Paste an image straight into the box below, or select a word and paste a link to turn it into a link. **Aa** shows the formatting buttons.`, now - 30000);
   addComment(t, 'When a thread is done, open its menu (tap its name) → **Complete**. It stays on the band, faded, for three full days, then moves to the archive.', now);
   return serialize(m);
 }
@@ -119,7 +126,8 @@ export class ThreadsApp {
     this.data = data;
     this.vcs = new VCS(data);
     this.vcs.detachedHead = null;
-    this.title = data.title || 'Untitled';
+    if (!data.apiName) data.apiName = 'threads';          // one document per device: no name to ask for
+    this.title = !data.title || data.title === 'Untitled' ? 'Threads' : data.title;
     document.title = this.title;
     let text = data.currentContent ?? this.vcs.headContent ?? '';
     if (first && !text && !this.vcs.headHash) text = seedText();
@@ -222,7 +230,6 @@ export class ThreadsApp {
         <div id="th-labels"></div>
       </div>
       <header id="th-head">
-        <button id="th-back" class="wr-icon-btn" title="Documents" aria-label="Documents"${this.lib?.enabled ? '' : ' hidden'}>${ICONS.back}</button>
         <button id="th-name" aria-label="Thread menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
         <span id="th-dirty" title="Not saved to the device" hidden></span>
         <div class="th-seg" role="tablist">
@@ -238,17 +245,11 @@ export class ThreadsApp {
           <button id="th-bottom" title="Jump to the latest" aria-label="Jump to the latest" hidden>${ICONS.bottom}</button>
         </div>
       </main>
-      <footer id="th-compose">
-        <button id="th-attach" class="wr-icon-btn" title="Add an image" aria-label="Add an image">${ICONS.image}</button>
-        <textarea id="th-input" rows="1" placeholder="Add a note…" enterkeyhint="enter" autocomplete="off"></textarea>
-        <button id="th-send" title="Post (Ctrl+Enter)" aria-label="Post">${ICONS.send}</button>
-        <input id="th-file" type="file" accept="image/*" multiple hidden>
-      </footer>
+      <footer id="th-compose"></footer>
       <div id="wr-overlay" hidden>
         <div id="wr-modal" role="dialog" aria-modal="true"></div>
       </div>`;
 
-    document.getElementById('th-back').addEventListener('click', () => this.lib.openSheet());
     document.getElementById('th-name').addEventListener('click', () => this.active ? this._threadMenu() : this._newThreadSheet());
     document.getElementById('th-menu').addEventListener('click', () => this._appMenu());
     root.querySelector('.th-seg').addEventListener('click', (e) => {
@@ -312,16 +313,15 @@ export class ThreadsApp {
 
   _renderComposer() {
     const t = this.active;
-    const box = document.getElementById('th-compose');
-    box.hidden = !t;
+    document.getElementById('th-compose').hidden = !t;
     if (!t) return;
-    const input = document.getElementById('th-input');
-    input.placeholder = this.view === 'tasks' ? 'Add a task…' : `Add to ${t.name}…`;
+    const box = this.composer;
+    box.setPlaceholder(this.view === 'tasks' ? 'Add a task — one per line' : `Message ${t.name}`);
     const key = this._draftKey();
-    if (input.dataset.key !== key) {
-      input.value = this.data.drafts?.[key] ?? '';
-      input.dataset.key = key;
-      this._autosize(input);
+    if (this._composerKey !== key) {
+      if (this._composerKey) this._flushDraft();
+      box.value = this.data.drafts?.[key] ?? '';
+      this._composerKey = key;
     }
   }
 
@@ -498,6 +498,9 @@ export class ThreadsApp {
   };
 
   _renderBody({ toBottom = false } = {}) {
+    // An edit in progress survives a redraw (a task ticked elsewhere, the band…).
+    if (this.editing != null && this._editBox?.ed.isConnected) this._editValue = this._editBox.value;
+    this._editBox = null;
     const list = document.getElementById('th-list');
     const scroll = document.getElementById('th-scroll');
     const t = this.active;
@@ -509,6 +512,7 @@ export class ThreadsApp {
     } else {
       list.innerHTML = this._threadHtml(t);
     }
+    this._mountEdit();
     if (toBottom && this.view === 'thread') scroll.scrollTop = scroll.scrollHeight;
     else if (toBottom) scroll.scrollTop = 0;
     this._refreshJump();
@@ -533,10 +537,7 @@ export class ThreadsApp {
       const d = dayKey(c.at);
       if (d !== day) { day = d; out.push(`<div class="th-day"><span>${esc(fmtDay(c.at))}</span></div>`); }
       if (this.editing === c.at) {
-        out.push(`<article class="th-c editing" data-at="${c.at}">
-          <textarea class="th-edit" rows="3">${esc(c.body)}</textarea>
-          <div class="th-edit-row"><button class="wr-lib-link" data-act="edit-cancel">Cancel</button><button class="wr-primary" data-act="edit-save">Save</button></div>
-        </article>`);
+        out.push(`<article class="th-c editing" data-at="${c.at}"><div class="th-edit-host"></div></article>`);
         continue;
       }
       out.push(`<article class="th-c" data-at="${c.at}">
@@ -568,7 +569,7 @@ export class ThreadsApp {
       </div></div>`;
     if (!shown.length) {
       const msg = !all.length
-        ? 'No tasks in this thread yet. Write <code>[ ]</code> at the start of a line in a note — or add one below.'
+        ? 'No tasks in this thread yet. Add one below — every line is a task.'
         : 'Nothing left to do here. ✓';
       return bar + `<div class="th-hint">${msg}</div>`;
     }
@@ -615,16 +616,8 @@ export class ThreadsApp {
       else if (act === 'all-threads') this._threadsSheet();
       else if (act === 'reopen') this._setDone(false);
       else if (act === 'comment-menu') this._commentMenu(+art.dataset.at);
-      else if (act === 'edit-cancel') { this.editing = null; this._renderBody(); }
-      else if (act === 'edit-save') this._saveEdit(art);
       else if (act === 'jump') this._jumpTo(+art.dataset.at, +art.dataset.task);
     });
-    list.addEventListener('keydown', (e) => {
-      if (!e.target.classList.contains('th-edit')) return;
-      if (e.key === 'Escape') { this.editing = null; this._renderBody(); }
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); this._saveEdit(e.target.closest('[data-at]')); }
-    });
-    list.addEventListener('input', (e) => { if (e.target.classList.contains('th-edit')) this._autosize(e.target); });
   }
 
   /** A task ticked: update in place (no re-render, no scroll jump). */
@@ -675,10 +668,7 @@ export class ThreadsApp {
       if (!m) return;
       this._closeSheet();
       if (m === 'edit') {
-        this.editing = c.at;
-        this._renderBody();
-        const ta = document.querySelector('#th-list .th-edit');
-        if (ta) { this._bindPaste(ta); this._autosize(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollIntoView({ block: 'nearest' }); }
+        this._startEdit(c.at);
       } else if (m === 'copy') {
         try { await navigator.clipboard.writeText(c.body); this._toast('Copied'); } catch { this._toast('Could not copy'); }
       } else if (m === 'delete') {
@@ -689,12 +679,39 @@ export class ThreadsApp {
     });
   }
 
-  _saveEdit(art) {
-    const c = this._comment(art?.dataset.at);
-    const ta = art?.querySelector('.th-edit');
-    if (!c || !ta) return;
-    c.body = ta.value.trim();
+  /** Edit a note in place — the same formatted box, Enter saves, Esc cancels. */
+  _startEdit(at) {
+    if (this.view !== 'thread') { this.view = 'thread'; this._renderHead(); this._renderComposer(); }
+    this.editing = at;
+    this._editValue = null;
+    this._renderBody();
+    const art = document.querySelector(`#th-list .th-c[data-at="${at}"]`);
+    art?.scrollIntoView({ block: 'nearest' });
+    this._editBox?.focus();
+  }
+
+  _mountEdit() {
+    if (this.editing == null) return;
+    const host = document.querySelector('#th-list .th-edit-host');
+    const c = this._comment(this.editing);
+    if (!host || !c) return;
+    this._editBox = new Composer(host, {
+      compact: true,
+      placeholder: 'Empty — Save deletes the note',
+      imageSrc: this._imageSrc,
+      onImages: (files) => this._storeImages(files),
+      onSubmit: () => this._saveEdit(),
+      onCancel: () => { this.editing = null; this._editValue = null; this._renderBody(); },
+    });
+    this._editBox.value = this._editValue ?? c.body;
+  }
+
+  _saveEdit() {
+    const c = this._comment(this.editing);
+    if (!c || !this._editBox) return;
+    c.body = this._editBox.value.trim();
     this.editing = null;
+    this._editValue = null;
     if (!c.body) this.active.comments = this.active.comments.filter(x => x !== c);
     this._changed();
   }
@@ -709,89 +726,55 @@ export class ThreadsApp {
   // ── Composer ──────────────────────────────────────────────────────────────
 
   _bindComposer() {
-    const input = document.getElementById('th-input');
-    input.addEventListener('input', () => {
-      this._autosize(input);
-      if (!this.active) return;
-      const k = this._draftKey();
-      if (input.value) this.data.drafts[k] = input.value; else delete this.data.drafts[k];
-      this._persistSoon();
-    });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); this._post(); }
-      // In the task view one line is one task: Enter posts it.
-      else if (e.key === 'Enter' && !e.shiftKey && this.view === 'tasks') { e.preventDefault(); this._post(); }
-    });
-    this._bindPaste(input);
-    document.getElementById('th-send').addEventListener('pointerdown', (e) => e.preventDefault());   // keep the keyboard up
-    document.getElementById('th-send').addEventListener('click', () => this._post());
-    const file = document.getElementById('th-file');
-    document.getElementById('th-attach').addEventListener('click', () => { this._attachTarget = input; file.click(); });
-    file.addEventListener('change', async () => {
-      const files = [...file.files];
-      file.value = '';
-      await this._insertImages(this._attachTarget || input, files);
+    this.composer = new Composer(document.getElementById('th-compose'), {
+      placeholder: 'Message',
+      imageSrc: this._imageSrc,
+      onImages: (files) => this._storeImages(files),
+      onSubmit: () => this._post(),
+      onInput: () => {
+        clearTimeout(this._draftTimer);
+        this._draftTimer = setTimeout(() => this._flushDraft(), 250);
+      },
+      // ↑ in an empty box edits your last note (Slack).
+      onEditLast: () => {
+        if (this.view !== 'thread' || !this.active?.comments.length) return false;
+        const last = this.active.comments.reduce((m, c) => (c.at > m.at ? c : m));
+        this._startEdit(last.at);
+        return true;
+      },
     });
   }
 
-  _autosize(ta) {
-    ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.4)) + 'px';
+  /** The box's text → the open thread's draft (kept with the document, not the text). */
+  _flushDraft() {
+    clearTimeout(this._draftTimer);
+    const k = this._composerKey;
+    if (!k || !this.composer) return;
+    const v = this.composer.value;
+    if (v) this.data.drafts[k] = v; else delete this.data.drafts[k];
+    this._persistSoon();
   }
 
   _post() {
-    const input = document.getElementById('th-input');
-    const text = input.value.trim();
-    if (!text || !this.active) return;
+    if (!this.active) return;
+    const text = this.composer.value.trim();
+    if (!text) return;
+    clearTimeout(this._draftTimer);
+    // In the task view every line is a task (one already written as a task stays one).
     const body = this.view === 'tasks'
-      ? text.split('\n').map(l => l.trim()).filter(Boolean).map(l => /^(?:[-*+]\s+)?\[[ xX]\]/.test(l) ? l : `- [ ] ${l}`).join('\n')
+      ? text.split('\n').map(l => l.trim()).filter(Boolean)
+        .map(l => (/^(?:[-*+]\s+)?\[[ xX]\]/.test(l) ? l : `- [ ] ${l.replace(/^(?:[-*+]|\d+[.)])\s+/, '')}`)).join('\n')
       : text;
     addComment(this.active, body);
     delete this.data.drafts[this._draftKey()];
-    input.value = '';
-    this._autosize(input);
+    this.composer.clear();
     this._changed({ toBottom: this.view === 'thread' });
     if (this.view === 'tasks') this._toast('Task added');
   }
 
-  /**
-   * Paste: images become document assets (`![](name)` at the caret); a URL
-   * pasted over selected text turns that text into a link.
-   */
-  _bindPaste(ta) {
-    if (ta._thPaste) return;
-    ta._thPaste = true;
-    ta.addEventListener('paste', async (e) => {
-      const cd = e.clipboardData;
-      if (!cd) return;
-      const files = [...(cd.files || [])].filter(f => /^image\//.test(f.type));
-      if (files.length) {
-        e.preventDefault();
-        await this._insertImages(ta, files);
-        return;
-      }
-      const { selectionStart: a, selectionEnd: b, value } = ta;
-      if (a === b) return;
-      const link = linkSelection(value.slice(a, b), cd.getData('text/plain'));
-      if (!link) return;
-      e.preventDefault();
-      this._replaceRange(ta, a, b, link, a + link.length);
-    });
-  }
-
-  _replaceRange(ta, a, b, text, caret) {
-    ta.focus();
-    ta.setSelectionRange(a, b);
-    // execCommand keeps the native undo stack; fall back to setRangeText.
-    let ok = false;
-    try { ok = document.execCommand('insertText', false, text); } catch { /* unsupported */ }
-    if (!ok) ta.setRangeText(text, a, b, 'end');
-    ta.setSelectionRange(caret, caret);
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-
-  async _insertImages(ta, files) {
-    const refs = [];
+  /** Pasted / picked images → document assets; `[{ name, src }]` for the box. */
+  async _storeImages(files) {
+    const out = [];
     for (const f of files) {
       const enc = await encodeImage(f);
       if (!enc) continue;
@@ -802,14 +785,11 @@ export class ThreadsApp {
         name = uniqueAssetName(assetNameFor(base, enc.type), assets);
         assets[name] = enc;
       }
-      refs.push(`![](${name})`);
+      out.push({ name, src: assetDataUri(assets[name]) });
     }
-    if (!refs.length) { this._toast('Could not read that image'); return; }
-    const { selectionStart: a, selectionEnd: b, value } = ta;
-    const before = a > 0 && value[a - 1] !== '\n' ? '\n' : '';
-    const text = before + refs.join('\n') + '\n';
-    this._replaceRange(ta, a, b, text, a + text.length);
-    this._persistSoon();
+    if (!out.length) this._toast('Could not read that image');
+    else this._persistSoon();
+    return out;
   }
 
   // ── Threads: new, rename, re-rank, complete, delete ──────────────────────
@@ -817,7 +797,7 @@ export class ThreadsApp {
   _pickerHtml(value, except = null) {
     const dark = this._isDark();
     const ticks = this._bandThreads().filter(t => t !== except)
-      .map(t => `<span class="th-pick-tick" style="left:${(t.spectrum * 100).toFixed(2)}%" title="${esc(t.name)}"></span>`).join('');
+      .map(t => `<span class="th-pick-tick" style="left:${(t.spectrum * 100).toFixed(2)}%;--c:${colorAt(t.spectrum, dark)}" title="${esc(t.name)}"></span>`).join('');
     return `<div class="th-pick" style="--spectrum:${spectrumGradient(dark)}" data-value="${value}">
       <div class="th-pick-grad"></div>${ticks}<span class="th-pick-handle" style="left:${value * 100}%"></span>
     </div>
@@ -866,7 +846,7 @@ export class ThreadsApp {
       this.view = 'thread';
       this._changed({ toBottom: true });
       this._renderComposer();
-      document.getElementById('th-input').focus();
+      this.composer.focus();
     };
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     modal.querySelector('#th-new-go').addEventListener('click', go);
@@ -911,7 +891,7 @@ export class ThreadsApp {
     t.name = n;
     this._changed({ body: false });
     this._renderComposer();
-    document.getElementById('th-input').placeholder = `Add to ${n}…`;
+    this.composer.setPlaceholder(`Message ${n}`);
   }
 
   _rankSheet() {
@@ -995,7 +975,7 @@ export class ThreadsApp {
       if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save({ major: true }); return; }
       if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); this._step(e.key === 'ArrowLeft' ? -1 : 1); return; }
       if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); this.setView(this.view === 'tasks' ? 'thread' : 'tasks'); return; }
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') || document.activeElement?.isContentEditable;
       if (typing || !document.getElementById('wr-overlay').hidden) return;
       const s = document.getElementById('th-scroll');
       if (e.key === 'Home') { e.preventDefault(); s.scrollTop = 0; }
@@ -1009,17 +989,15 @@ export class ThreadsApp {
     const lib = this.lib;
     const desktop = matchMedia('(pointer: fine)').matches;
     const modal = this._openSheet(`
-      <div class="wr-sheet-head">${esc(this.title)}</div>
+      <div class="wr-sheet-head">{threads}</div>
       <div class="wr-menu">
         <button data-act="new-thread">New thread</button>
         <button data-act="threads">All threads</button>
         <hr>
-        ${lib.enabled ? '<button data-act="documents">Documents</button>' : ''}
-        <button data-act="save"${lib.needsSave && lib.nextVersion ? '' : ' disabled'}>Save${lib.nextVersion ? ` <span class="wr-menu-ver">${lib.nextVersion}</span>` : ''} to device${lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
+        <button data-act="save"${lib.needsSave && lib.nextVersion ? '' : ' disabled'}>Save a copy${lib.nextVersion ? ` <span class="wr-menu-ver">${lib.nextVersion}</span>` : ''} to device${lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
         ${lib.nextMajor ? `<button data-act="save-major">Save as new major <span class="wr-menu-ver">${lib.nextMajor}</span></button>` : ''}
         <button data-act="history">History${lib.savedVersion ? ` <span class="wr-menu-ver">${lib.savedVersion}</span>` : ''}</button>
-        <button data-act="open-device">Open from device…</button>
-        <button data-act="rename-doc">Rename document…</button>
+        <button data-act="restore">Restore from a file…</button>
         <button data-act="source">Edit as text…</button>
         <button data-act="export">Export…</button>
         <hr>
@@ -1035,15 +1013,10 @@ export class ThreadsApp {
       ({
         'new-thread': () => this._newThreadSheet(),
         threads: () => this._threadsSheet(),
-        documents: () => lib.openSheet(),
         save: () => lib.save(),
         'save-major': () => lib.save({ major: true }),
         history: () => this._openHistory(),
-        'open-device': () => lib.openFromDevice(),
-        'rename-doc': () => {
-          const t = (window.prompt('Document title:', this.title) ?? '').trim();
-          if (t && t !== this.title) this._setTitle(t);
-        },
+        restore: () => this._restoreFromFile(),
         source: () => this._sourceSheet(),
         export: () => this._openExport(),
         narrow: () => this._narrow(true),
@@ -1052,6 +1025,20 @@ export class ThreadsApp {
         about: () => this._openAbout(),
       })[act]?.();
     });
+  }
+
+  /** One document per device: a saved copy REPLACES the threads (an unsaved change until the next save). */
+  async _restoreFromFile() {
+    let picked;
+    try { picked = await pickDocumentFromDevice({}); } catch (e) { this._toast(e?.message ?? String(e)); return; }
+    if (!picked) return;
+    const text = picked.data ? String(picked.data.currentContent ?? '') : picked.text;
+    const m = parse(text);
+    if (!m.threads.length) { this._toast(`No threads in ${picked.fileName}`); return; }
+    if (!confirm(`Replace your threads with the ${m.threads.length} in “${picked.fileName}”? (Your current threads stay in History if you saved them.)`)) return;
+    if (picked.data?.assets) this.data.assets = { ...this.data.assets, ...picked.data.assets };
+    this.setContent(serialize(m));
+    this._toast(`Restored from ${picked.fileName}`);
   }
 
   _sourceSheet() {
@@ -1285,9 +1272,9 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
     poke();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') { poke(); this._renderBand(); }
-      else this._persistNow();
+      else { this._flushDraft(); this._persistNow(); }
     });
-    window.addEventListener('pagehide', () => this._persistNow());
+    window.addEventListener('pagehide', () => { this._flushDraft(); this._persistNow(); });
   }
 
   _autoUpdateCheck() {
@@ -1453,17 +1440,19 @@ Any number can be open at once.</p>
 </ul>
 <h2>Notes</h2>
 <ul>
-<li>Simple Markdown: <code>**bold**</code>, <code>*italic*</code>, <code>~~strike~~</code>, <code>\`code\`</code>, <code>- lists</code>, <code>&gt; quotes</code>, links.</li>
-<li><b>Paste an image</b> straight into the box (or use the picture button) — it is kept with the document, not in the text.</li>
+<li>Write in the box at the bottom like a chat message. <b>Aa</b> shows the formatting buttons — bold, italic, strike, link, lists, tasks, quote, code.</li>
+<li>Or type it: <code>*bold*</code> <code>_italic_</code> <code>~strike~</code> <code>\`code\`</code>, and at the start of a line <code>- </code> <code>1. </code> <code>[] </code> <code>&gt; </code> <code>\`\`\`</code> — it turns into formatting as you type.</li>
+<li><b>Paste an image</b> straight into the box (or use the picture button) — it is kept with the threads, not in the text.</li>
 <li><b>Select some text and paste a URL</b> to turn the text into a link.</li>
-<li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd> posts. A note's ⋯ edits or deletes it. The arrows on the right jump to the top or the latest.</li>
+<li>On a computer <kbd>Enter</kbd> sends and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line; on a phone <kbd>Enter</kbd> is a new line and the arrow sends.
+<kbd>↑</kbd> in an empty box edits your last note. A note's ⋯ edits or deletes it. The arrows on the right jump to the top or the latest.</li>
 </ul>
 <h2>Tasks</h2>
 <ul>
-<li>Start a line with <code>[ ]</code> (or <code>- [ ]</code>) to make a task; tick the box or write <code>[x]</code> to close it.</li>
+<li>Use the task-list button (or type <code>[] </code> at the start of a line) to make tasks; tick a box to close it.</li>
 <li><b>Tasks</b> (top right, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the thread's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
 </ul>
 <h2>Completing</h2>
 <p>Tap the thread's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All threads), where you can still read or reopen it.</p>
 <h2>Saving</h2>
-<p>Everything is remembered on this device as you go. <b>Save</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes the threads as a plain-text file, <code>name-A00.uni</code>, <code>name-A01.uni</code>… and keeps the version in History.</p>`;
+<p>Everything is remembered on this device as you go — there is one set of threads per device. <b>Save a copy</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes them out as a plain-text file, <code>threads-A00.uni</code>, <code>threads-A01.uni</code>… and keeps the version in History; <b>Restore from a file</b> brings a copy back.</p>`;

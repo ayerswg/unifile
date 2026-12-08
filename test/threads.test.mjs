@@ -4,7 +4,7 @@ import {
   parse, serialize, addThread, addComment, tasksOf, toggleTask, threadTasks, taskCounts,
   retiresAt, isRetired, onBand, openSpot, hueAt, colorAt, isoStamp, NAME_MAX,
 } from '../src/core/threads/model.js';
-import { renderComment, inline, asUrl, linkSelection, plainText } from '../src/core/threads/markdown.js';
+import { renderComment, inline, asUrl, linkSelection, plainText, editorHtml } from '../src/core/threads/markdown.js';
 
 const DOC = `# Roof
 spectrum: 0.12
@@ -144,6 +144,14 @@ test('markdown: blocks, tasks and images', () => {
   assert.match(html, /<li class="th-task done" data-task="1"/);
   assert.match(html, /<blockquote><p>quoted<\/p><\/blockquote>/);
   assert.match(html, /<img class="th-img" src="data:image\/png;base64,AA"/);
-  assert.match(html, /th-img-missing">gone</);
+  assert.match(html, /th-img-missing" data-asset="q\.png" data-alt="gone">gone</);
   assert.equal(plainText('- [ ] **call** [Bob](https://b.co)'), 'call Bob');
+});
+
+test('editorHtml: one div per line, lists, tasks, quotes, code', () => {
+  const html = editorHtml('hi **there**\n\n- a\n- [ ] t\n- [x] u\n> q\n```\nx < y\n```');
+  assert.equal(html, '<div>hi <strong>there</strong></div><div><br></div><ul><li>a</li></ul>'
+    + '<ul class="th-ed-tasks"><li data-done="false">t</li><li data-done="true">u</li></ul>'
+    + '<blockquote><div>q</div></blockquote><pre>x &lt; y</pre>');
+  assert.equal(editorHtml(''), '<div><br></div>');
 });
