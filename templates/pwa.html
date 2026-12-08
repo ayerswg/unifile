@@ -5,8 +5,11 @@
   <!-- Same-origin only: no external network. manifest-src is required for the
        web app manifest to load (without it the manifest falls back to
        default-src 'none' and is blocked → the PWA isn't installable).
-       connect-src 'self' lets the in-app site-nav fetch /search.json. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:; media-src blob:; frame-src 'none'; object-src 'none';">
+       connect-src 'self' lets the in-app site-nav fetch /search.json and the update
+       check /version.json (GETs carrying no document data).  form-action 'none'
+       + base-uri 'self': no form can post anywhere, <base> stays this origin.
+       Same policy as templates/quine.html — keep the two in sync. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:; media-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>{unifile}</title>
   <meta name="description" content="Unifile – offline document editor with full version history.">

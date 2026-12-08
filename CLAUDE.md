@@ -41,7 +41,11 @@ Two shipping shapes per content "type":
    JSON inside the app's store / the quine. What leaves the app is a backup QUINE
    (`<name>-<version>.html`: the app + the whole history, openable anywhere), and
    **Restore from a file** reads one back (plain text and older `.unifile.json` files too).
-4. **Strict same-origin CSP.** See `templates/pwa.html` / `quine.html`. Adding a
+4. **Strict same-origin CSP — the SAME policy in `templates/pwa.html` and `quine.html`**
+   (2026-12: the quine's had drifted to `connect-src *`, `img-src https:`, `media-src https:` —
+   leftovers from the retired soundfont CDN; closed): `connect-src 'self'`, no remote
+   img/media/font, `form-action 'none'`, `base-uri 'self'`. The only network reads are same-origin
+   GETs of `/version.json` + `/search.json` (no document data). Adding a
    third-party origin is a big deal — we removed Google Drive sync partly to keep
    the CSP locked down.
 

@@ -3,13 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <!--
-    CSP: allow inbound fetches (for optional plugin assets like soundfonts) but
-    block all form submissions and outbound data-exfiltration vectors.
-    connect-src *  — XHR/fetch reads from any URL (e.g. soundfont CDN)
-    form-action 'none'  — no <form> can POST data anywhere
-    All other directives remain locked down (no external scripts/frames/etc).
+    CSP: NOTHING LEAVES THE DEVICE.  The document never talks to the network:
+    no fetch/XHR beyond the file's own origin (the update check and site-nav
+    read /version.json and /search.json when hosted — GETs that carry no
+    document data), no remote images/media/fonts (a remote image is a request
+    that announces the document was opened), no forms, no frames, no
+    external scripts, and <base> can't be re-pointed elsewhere.  Same policy
+    as templates/pwa.html — keep the two in sync.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src *; worker-src 'self' blob:; media-src blob: https:; frame-src 'none'; object-src 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; media-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Unifile</title>
   <meta name="description" content="A self-contained document with full version history.">
