@@ -125,17 +125,19 @@
 
 - id: crystal
   title: "{crystal}"
-  tagline: Long-running tasks followed to their end — timestamped crystals on a priority spectrum, offline.
+  tagline: Break life down into its parts and make each one crystal clear — offline.
   overview: >
-    Each thing you are seeing through gets a crystal: a running log of
-    timestamped notes in simple Markdown, with pasted images and `[ ]` tasks.
-    Crystals sit along a colour spectrum at the top — red on the left is what
-    matters most — and every crystal wears its colour. Slide a crystal along the
-    band to re-rank it, flip to the task list to see what is left, and complete
-    a crystal when it is done; it fades from the band three days later.
+    Life is a jumble until you break it into its parts. Each part — a repair,
+    an application, a move, a project — becomes a crystal, and every crystal
+    grows a thread: a running log of timestamped notes in simple Markdown, with
+    pasted images and `[ ]` tasks. Your crystals sit along a colour spectrum at
+    the top — red on the left is what matters most — so what comes first is
+    crystal clear. Slide a crystal along the band to re-rank it, flip to its
+    tasks to see what is left, and complete it when it is done; it fades from
+    the band three days later, its thread kept.
   features:
     - Works 100% offline — no server, no account, no sync
     - Any number of crystals, ranked by dragging them along the spectrum
-    - "[ ] tasks inside comments, with a to-do list view that jumps back to context"
+    - "[ ] tasks inside a thread's notes, with a to-do view that jumps back to their place in the thread"
   pwa: /pwa-thr/
   download: /dl/unifile.thr.html

@@ -78,19 +78,21 @@ const MARKER_SVG = (() => {
 function seedText(now = Date.now()) {
   const m = parse('');
   const t = addThread(m, { name: 'Welcome', spectrum: 0.18, now: now - 60000 });
-  addComment(t, `This is a **crystal** — a running log for something you are seeing through to the end. Every note gets a time stamp.
+  addComment(t, `Life is a jumble until you break it into its parts. Each part — a repair, an application, a move, a project — becomes a **crystal**, and every crystal grows a **thread**: a running log of time-stamped notes you add until it is seen through to the end.
 
-- The **colour band** at the top holds all your crystals. Red on the left matters most, violet on the right least.
+This is your first crystal. Its thread is what you are reading now.
+
+- The **colour band** at the top holds all your crystals. Red on the left matters most, violet on the right least — what comes first is crystal clear.
 - Hover the band (or slide a finger along it) to see every crystal's name; let go on one to open it.
 - **Drag this crystal's marker** along the band to re-rank it — its colour follows.`, now - 60000);
   addComment(t, `Tasks live inside notes:
 
 - [x] open {crystal}
 - [ ] tap a box to tick it off
-- [ ] switch to **Tasks** (top right) to see what is left — tap a task there to jump back here
+- [ ] switch to **Tasks** (top right) to see what is left — tap a task there to jump back to its place in the thread
 
 Paste an image straight into the box below, or select a word and paste a link to turn it into a link. **Aa** shows the formatting buttons.`, now - 30000);
-  addComment(t, 'When a crystal is done, open its menu (tap its name) → **Complete**. It stays on the band, faded, for three full days, then moves to the archive.', now);
+  addComment(t, 'When a crystal is done, open its menu (tap its name) → **Complete**. It stays on the band, faded, for three full days, then moves to the archive — its whole thread kept, clear as the day you closed it.', now);
   return serialize(m);
 }
 
@@ -246,7 +248,7 @@ export class ThreadsApp {
         <button id="th-name" aria-label="Crystal menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
         <span id="th-dirty" title="Not saved to the device" hidden></span>
         <div class="th-seg" role="tablist">
-          <button data-view="thread" role="tab">Crystal</button>
+          <button data-view="thread" role="tab">Thread</button>
           <button data-view="tasks" role="tab">Tasks <b class="th-count"></b></button>
         </div>
         <button id="th-menu" class="wr-icon-btn" title="Menu" aria-label="Menu">${ICONS.dots}</button>
@@ -582,14 +584,14 @@ export class ThreadsApp {
       </div></div>`;
     if (!shown.length) {
       const msg = !all.length
-        ? 'No tasks in this crystal yet. Add one below — every line is a task.'
+        ? 'No tasks in this thread yet. Add one below — every line is a task.'
         : 'Nothing left to do here. ✓';
       return bar + `<div class="th-hint">${msg}</div>`;
     }
     return bar + '<ul class="th-tlist">' + shown.map(x => `
       <li class="th-trow${x.done ? ' done' : ''}" data-at="${x.at}" data-task="${x.nth}">
         <button class="th-check" type="button" data-task="${x.nth}" role="checkbox" aria-checked="${x.done}" aria-label="${x.done ? 'Done' : 'To do'}"></button>
-        <button class="th-tjump" data-act="jump" title="Show this task in the crystal">
+        <button class="th-tjump" data-act="jump" title="Show this task in the thread">
           <span class="th-task-text">${inline(x.text, { imageSrc: this._imageSrc }) || '<i>(empty)</i>'}</span>
           <span class="th-tmeta">${esc(fmtDay(x.at))} · ${esc(fmtTime(x.at))} ↗</span>
         </button>
@@ -1442,8 +1444,8 @@ async function encodeImage(file) {
 
 const GUIDE_HTML = `
 <h2>Crystals</h2>
-<p>A crystal follows one long-running thing — a repair, an application, a project — to its end, as a log of time-stamped notes.
-Any number can be open at once.</p>
+<p>{crystal} breaks life down into its parts and makes each one crystal clear. A <b>crystal</b> is one long-running thing — a repair, an application, a move, a project — and its <b>thread</b> is the log of time-stamped notes that follows it to its end.
+Any number of crystals can be open at once.</p>
 <h2>The spectrum</h2>
 <ul>
 <li>The colour band at the top holds every crystal: <b>red on the left matters most</b>, violet on the right least. The open crystal wears its colour.</li>

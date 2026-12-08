@@ -1439,8 +1439,10 @@ is **cross-file aware** — the first DSL that reads other documents. It bundles
 
 ## {crystal} — formerly {threads} (`src/threads/` + `src/core/threads/` + `src/styles/threads.css`, 2026-12)
 
-Long-running tasks followed to their end (abbrev `thr`, build id + dslType `threads`, mark = the drawn crystal). One
-log = a CRYSTAL in the UI (the code still says thread). The site page is `/crystal/` (types.yml id `crystal` →
+Long-running tasks followed to their end (abbrev `thr`, build id + dslType `threads`, mark = the drawn crystal). In the
+UI a CRYSTAL is the instance (one long-running thing: its name, colour, place on the band) and its THREAD is that
+crystal's log of notes — so the view toggle reads Thread | Tasks. Tagline: "break life down into its parts, make each
+one crystal clear" (site + the seeded Welcome crystal). The site page is `/crystal/` (types.yml id `crystal` →
 `TYPE_TO_ICON` → `threads`). Its OWN shell like
 {write}/{draft} (`DSL_META.threads.entry` = `threads/main.js`, css = `styles/threads.css`, which `@import`s
 upub.css for the shared wr-* sheets/toasts/library list/history), reusing `ShellLibrary` (`upub/library.js`)

@@ -60,7 +60,7 @@
   url: /crystal/
   kind: app
   pinned: true
-  excerpt: Long-running tasks as timestamped crystals, ranked along a colour spectrum — with task lists.
+  excerpt: Break life down into its parts — each a crystal with its own thread of notes and tasks, ranked along a colour spectrum so what comes first is crystal clear.
 
 # ── Direct links (searchable) ──
 - title: "{document} — download (.html)"
