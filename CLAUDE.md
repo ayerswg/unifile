@@ -1481,7 +1481,16 @@ Narrow window retries and says so).
   `*b*`/`**b**` bold (Slack's `*`), `_i_`, `~s~`/`~~s~~`, `` `c` `` on the closing mark (`insertHTML` + a ZWSP to
   park the caret outside), and `- ` `* ` `1. ` `[] ` `[x] ` `> ` ```` ``` ```` at a line start. **Lists are built by
   hand (`_list`/`_block`)** — `insertUnorderedList` MERGES the new list into an adjacent one (bullets typed under a
-  task list became tasks — real bug, found by the Playwright run). Paste: image files → assets (`_storeImages` →
+  task list became tasks — real bug, found by the Playwright run). **Every line is its own block (`_lineBlock`, fixed 2026-12):** a
+  line-start marker (`- ` `1. ` `[] ` `> `) is found from the TEXT NODE being typed in and formats exactly that line —
+  a bare text run in the box (Safari's first line), or a `<br>`-separated line inside a div, is wrapped/split out
+  first. The old path deleted the marker with `execCommand('delete')` and then read the selection, which on iOS
+  landed on the line ABOVE, so "hello ⏎ ⏎ - item" turned *hello* into the list (the user's report). LANDMINE: the box
+  `.th-ed` is itself a `<div>` — never treat it as a line div (that split moved the box's content out and detached
+  it). An empty box is seeded with `<div><br></div>` (focus, `clear()`, emptied by deletes). In a list, a marker of
+  ANOTHER kind starts a new list from that item (the items above stay); the same kind stays typed text. Quotes are
+  manual too (`_quote`/`_wrapQuote`; `formatBlock` made one blockquote per line) and Enter on an EMPTY quote line
+  leaves the quote (`_leaveQuote`, keydown + `beforeinput insertParagraph`). Paste: image files → assets (`_storeImages` →
   `<img data-asset>`), a URL over a selection → `createLink`, anything else as plain text. Editing a note in place is a
   second `Composer` (`compact`: Cancel/Save; Esc cancels) mounted after each body render (`_mountEdit`; the in-progress
   value survives a redraw via `_editValue`). Drafts flush per thread (`_flushDraft`, on switch and on pagehide).

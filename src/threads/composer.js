@@ -57,6 +57,11 @@ const FORMATS = [
 
 const coarse = () => matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
 const FMT_KEY = 'uf_thr_format_bar';
+const EMPTY = '<div><br></div>';
+const BLOCKISH = /^(DIV|P|LI|BLOCKQUOTE|PRE|UL|OL)$/;
+const INLINE_RE = /^(B|STRONG|I|EM|S|STRIKE|DEL|CODE|A|SPAN|FONT|U|IMG|SMALL|SUB|SUP|MARK)$/;
+const isInlineNode = (x) => x.nodeType === 3 || (x.nodeType === 1 && INLINE_RE.test(x.nodeName));
+const hasContent = (el) => !!(el.textContent.replace(/[\s\u200b]/g, '') || el.querySelector('img'));
 
 export class Composer {
   /**
@@ -95,7 +100,7 @@ export class Composer {
   get value() { return domToMarkdown(this.ed); }
 
   set value(md) {
-    this.ed.innerHTML = md ? editorHtml(md, { imageSrc: this.o.imageSrc }) : '';
+    this.ed.innerHTML = (md && editorHtml(md, { imageSrc: this.o.imageSrc })) || EMPTY;
     this._refreshEmpty();
   }
 
@@ -105,17 +110,25 @@ export class Composer {
 
   focus({ end = true } = {}) {
     this.ed.focus({ preventScroll: true });
-    if (end) {
-      const r = document.createRange();
-      r.selectNodeContents(this.ed);
-      r.collapse(false);
-      const sel = getSelection();
-      sel.removeAllRanges();
-      sel.addRange(r);
-    }
+    this._seed();
+    if (end) this._caretEnd();
   }
 
-  clear() { this.ed.innerHTML = ''; this._refreshEmpty(); this._state(); }
+  clear() {
+    this.ed.innerHTML = EMPTY;
+    if (document.activeElement === this.ed) this._caretIn(this.ed.firstChild, false);
+    this._refreshEmpty();
+    this._state();
+  }
+
+  /** An empty box still holds one line `<div>`: a first line typed as a bare text node in the box
+   *  is what made a later line's `- ` turn the FIRST line into the list (Safari). */
+  _seed() {
+    if (this.ed.firstChild && this.ed.innerHTML !== '<br>') return false;
+    this.ed.innerHTML = EMPTY;
+    if (document.activeElement === this.ed) this._caretIn(this.ed.firstChild, false);
+    return true;
+  }
 
   // ── wiring ───────────────────────────────────────────────────────────────
 
@@ -164,7 +177,10 @@ export class Composer {
       li.dataset.done = String(li.dataset.done !== 'true');
       this._changed();
     });
-    ed.addEventListener('focus', () => this.host.classList.add('focused'));
+    ed.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'insertParagraph' && !e.isComposing && this._leaveQuote()) e.preventDefault();
+    });
+    ed.addEventListener('focus', () => { this._seed(); this.host.classList.add('focused'); });
     ed.addEventListener('blur', () => this.host.classList.remove('focused'));
     document.addEventListener('selectionchange', () => { if (document.activeElement === ed) this._state(); });
   }
@@ -190,6 +206,7 @@ export class Composer {
       if (mod) { e.preventDefault(); this.o.onSubmit?.(); return; }
       const inPre = !!this._closest('pre');
       if (!e.shiftKey && !coarse()) { e.preventDefault(); this.o.onSubmit?.(); return; }
+      if (!inPre && this._leaveQuote()) { e.preventDefault(); return; }
       if (inPre) {
         e.preventDefault();
         // An empty last line in a code block + Enter leaves it (like a list).
@@ -235,7 +252,7 @@ export class Composer {
       case 'italic': cmd('italic'); break;
       case 'strike': cmd('strikeThrough'); break;
       case 'ul': case 'ol': case 'task': this._list(id); break;
-      case 'quote': cmd('formatBlock', this._closest('blockquote') ? 'div' : 'blockquote'); break;
+      case 'quote': this._quote(); break;
       case 'pre': cmd('formatBlock', this._closest('pre') ? 'div' : 'pre'); break;
       case 'code': this._toggleCode(); break;
       case 'link': this._link(); break;
@@ -268,46 +285,139 @@ export class Composer {
       this._restoreSel(sel);
       return;
     }
-    const block = this._block();
-    if (!block) return;
+    const line = this._lineBlock(this._anchorNode());
+    if (!line) return;
     const sel = this._saveSel();
-    const list = document.createElement(tag);
-    if (tasks) list.className = 'th-ed-tasks';
-    const li = document.createElement('li');
-    if (tasks) li.dataset.done = 'false';
-    li.append(...block.childNodes);
-    if (!li.firstChild) li.innerHTML = '<br>';
-    list.append(li);
-    block.replaceWith(list);
+    const li = this._wrapList(line, kind);
     if (!this._restoreSel(sel)) this._caretIn(li);
   }
 
-  /** The caret's line as a direct block child of the box (a bare run of text is wrapped in a div first). */
-  _block() {
+  /** Turn one line block into a NEW list of its own (never merged into a neighbour). */
+  _wrapList(line, kind, done = false) {
+    const list = document.createElement(kind === 'ol' ? 'ol' : 'ul');
+    if (kind === 'task') list.className = 'th-ed-tasks';
+    const li = document.createElement('li');
+    if (kind === 'task') li.dataset.done = String(done);
+    li.append(...line.childNodes);
+    if (!hasContent(li)) li.innerHTML = '<br>';
+    list.append(li);
+    line.replaceWith(list);
+    return li;
+  }
+
+  /** The quote button: the caret's line into a quote of its own, or (in a quote) the quote back to lines. */
+  _quote() {
+    const sel = this._saveSel();
+    const bq = this._closest('blockquote');
+    if (bq) {
+      bq.replaceWith(...bq.childNodes);
+      if (!this._restoreSel(sel)) this._caretEnd();
+      return;
+    }
+    const line = this._lineBlock(this._anchorNode());
+    if (!line) return;
+    const q = this._wrapQuote(line);
+    if (!this._restoreSel(sel)) this._caretIn(q.firstChild);
+  }
+
+  _wrapQuote(line) {
+    const q = document.createElement('blockquote');
+    if (!hasContent(line)) line.innerHTML = '<br>';
+    line.replaceWith(q);
+    q.append(line);
+    return q;
+  }
+
+  /** Enter on an EMPTY line of a quote leaves the quote (like an empty list item leaves the list). */
+  _leaveQuote() {
+    const bq = this._closest('blockquote');
+    if (!bq || this._closest('li, pre')) return false;
+    const s = getSelection();
+    if (!s.isCollapsed) return false;
+    const line = this._lineBlock(this._anchorNode());
+    if (!line || line.parentNode !== bq || hasContent(line)) return false;
+    const after = [];
+    for (let x = line.nextSibling; x; x = x.nextSibling) after.push(x);
+    line.remove();
+    const div = document.createElement('div');
+    div.innerHTML = '<br>';
+    if (after.length) {
+      const rest = document.createElement('blockquote');
+      rest.append(...after);
+      bq.after(rest);
+    }
+    bq.after(div);
+    if (!hasContent(bq)) bq.remove();
+    this._caretIn(div, false);
+    this._changed();
+    return true;
+  }
+
+  /** The node the caret sits in or just before (the box is seeded when empty). */
+  _anchorNode() {
     const s = getSelection();
     let n = s.anchorNode;
     if (!n || !this.ed.contains(n)) return null;
-    if (n === this.ed) {
-      n = this.ed.childNodes[s.anchorOffset] ?? this.ed.lastChild;
-      if (!n) { const d = document.createElement('div'); d.innerHTML = '<br>'; this.ed.append(d); this._caretIn(d); return d; }
-    }
-    while (n.parentNode !== this.ed) n = n.parentNode;
-    if (n.nodeType === 1 && /^(DIV|P)$/.test(n.nodeName)) return n;
-    // a run of inline nodes directly in the box: from the previous <br>/block to the next
-    const isStop = (x) => !x || (x.nodeType === 1 && (x.nodeName === 'BR' || !/^(B|STRONG|I|EM|S|STRIKE|DEL|CODE|A|SPAN|FONT|U|IMG)$/.test(x.nodeName)));
-    let first = n, last = n;
-    if (!isStop(n)) {
-      while (!isStop(first.previousSibling)) first = first.previousSibling;
-      while (!isStop(last.nextSibling)) last = last.nextSibling;
+    if (n.nodeType === 1 && n.childNodes.length) n = n.childNodes[Math.min(s.anchorOffset, n.childNodes.length - 1)];
+    if (n === this.ed) { this._seed(); n = this.ed.firstChild; }
+    return n;
+  }
+
+  /**
+   * The line holding `node` as a block of its own — a `<div>` directly in the
+   * box or in a quote — so a list / quote takes THAT line and nothing else.
+   * A bare run of text in the box (Safari's first line) is wrapped; a div
+   * holding several `<br>`-separated lines is split around it.  Null in a
+   * list or a code block.
+   */
+  _lineBlock(node) {
+    if (!node || !this.ed.contains(node) || node === this.ed) return null;
+    let n = node;
+    while (n.parentNode !== this.ed && !BLOCKISH.test(n.parentNode.nodeName)) n = n.parentNode;
+    const parent = n.parentNode;
+    if (/^(LI|UL|OL|PRE)$/.test(parent.nodeName)) return null;
+    if (!isInlineNode(n) && n.nodeName !== 'BR') return /^(DIV|P)$/.test(n.nodeName) ? n : null;
+    // the line = the inline run around n, up to a <br> (its terminator) or a block
+    const line = [];
+    for (let p = n.previousSibling; p && isInlineNode(p); p = p.previousSibling) line.unshift(p);
+    let q = n;
+    if (n.nodeName !== 'BR') for (; q && isInlineNode(q); q = q.nextSibling) line.push(q);
+    const term = q?.nodeName === 'BR' ? q : null;
+    const first = line[0] || term;
+    const lastOfLine = term || line[line.length - 1];
+    const before = [];
+    for (let p = first.previousSibling; p; p = p.previousSibling) before.unshift(p);
+    const after = [];
+    for (let p = lastOfLine.nextSibling; p; p = p.nextSibling) after.push(p);
+    const blank = (xs) => xs.every(x => x.nodeType === 3 && !x.data);
+    const lineDiv = parent !== this.ed && /^(DIV|P)$/.test(parent.nodeName);   // (the box is a div too)
+    if (lineDiv && blank(before) && blank(after)) {
+      if (term && line.length) term.remove();             // a trailing <br> in a div with text is noise
+      return parent;
     }
     const div = document.createElement('div');
-    const sel = this._saveSel();
     first.before(div);
-    let x = first;
-    for (;;) { const next = x.nextSibling; div.append(x); if (x === last) break; x = next; }
-    if (last.nextSibling?.nodeName === 'BR') last.nextSibling.remove();
-    if (div.lastChild?.nodeName === 'BR' && div.childNodes.length > 1) div.lastChild.remove();
-    this._restoreSel(sel);
+    div.append(...line);
+    if (term) term.remove();
+    if (!hasContent(div)) div.innerHTML = '<br>';
+    if (lineDiv) {
+      // split the div: [lines before] [this line] [lines after]
+      if (!blank(before)) {
+        const b = document.createElement('div');
+        while (before.length && before[before.length - 1].nodeType === 3 && !before[before.length - 1].data) before.pop().remove();
+        if (before[before.length - 1]?.nodeName === 'BR') before.pop().remove();   // the previous line's terminator
+        b.append(...before);
+        if (b.lastChild?.nodeName === 'BR' || !b.firstChild) b.append(document.createElement('br'));   // a blank line keeps its height
+        parent.before(b);
+      }
+      parent.before(div);
+      if (!blank(after)) {
+        const c = document.createElement('div');
+        c.append(...after);
+        parent.before(c);
+      }
+      parent.remove();
+    }
     return div;
   }
 
@@ -383,8 +493,8 @@ export class Composer {
       else if (/^[*_~`]$/.test(e.data)) this._inlineShortcut();
     }
     if (e.inputType === 'insertParagraph') this._fixTasks();
-    // Chrome leaves `<br>` in an emptied box (or a stray empty <b>): reset so the placeholder shows.
-    if (this.ed.innerHTML === '<br>' || this.ed.innerHTML === '<div><br></div>') this.ed.innerHTML = '';
+    // An emptied box: back to one empty line (Chrome leaves a bare `<br>`, Safari nothing).
+    this._seed();
     this._changed();
   }
 
@@ -411,29 +521,69 @@ export class Composer {
     return { node, block, text: node.data.slice(0, sel.anchorOffset).replace(/ /g, ' ') };
   }
 
+  /**
+   * `- ` `* ` `1. ` `[] ` `[x] ` `> ` typed at the start of a line formats THAT line.
+   * Found from the text node being typed in (not from the selection after a
+   * delete — Safari's lands elsewhere, which turned an earlier line into the
+   * list).  In a list item, a marker of another kind converts the list
+   * (`[] ` in a bullet list → tasks); the same kind stays typed text.
+   */
   _blockShortcut() {
-    const at = this._lineBefore();
-    if (!at) return;
-    const m = /^(-|\*|•|\d+[.)]|\[\s?\]|\[[xX]\]|>) $/.exec(at.text);
-    if (!m) return;
-    const inList = this._closest('li');
-    const inQuote = this._closest('blockquote');
-    const tok = m[1];
-    if ((inList && tok !== '>') || (inQuote && tok === '>')) return;
-    // drop the typed marker, then apply the block
-    const r = document.createRange();
-    r.setStart(at.node, 0);
-    r.setEnd(at.node, at.text.length);
     const sel = getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
-    document.execCommand('delete');
-    if (tok === '>') this.format('quote');
-    else if (/^\d/.test(tok)) this.format('ol');
-    else if (tok.startsWith('[')) {
-      this.format('task');
-      if (/x/i.test(tok)) { const li = this._closest('li'); if (li) li.dataset.done = 'true'; }
-    } else this.format('ul');
+    if (!sel.isCollapsed || !sel.rangeCount) return;
+    const node = sel.anchorNode;
+    if (node?.nodeType !== 3 || !this.ed.contains(node) || node.parentNode.closest('pre, code')) return;
+    if (!this._startsLine(node)) return;
+    const off = sel.anchorOffset;
+    const text = node.data.slice(0, off).replace(/\u00a0/g, ' ').replace(/^\u200b+/, '');
+    const m = /^(-|\*|•|\d+[.)]|\[\s?\]|\[[xX]\]|>) $/.exec(text);
+    if (!m) return;
+    const tok = m[1];
+    const kind = tok === '>' ? 'quote' : /^\d/.test(tok) ? 'ol' : tok.startsWith('[') ? 'task' : 'ul';
+    const done = /x/i.test(tok);
+    const li = node.parentNode.closest('li');
+    if (li && this.ed.contains(li)) {
+      if (kind === 'quote') return;
+      const list = li.parentNode;
+      const cur = list.nodeName === 'OL' ? 'ol' : list.classList.contains('th-ed-tasks') ? 'task' : 'ul';
+      if (cur === kind && !(kind === 'task' && done)) return;
+      node.deleteData(0, off);
+      if (cur !== kind) {
+        // this item (and nothing above it) starts a list of the new kind; the items below stay
+        const rest = [];
+        for (let x = li.nextSibling; x; x = x.nextSibling) rest.push(x);
+        const fresh = document.createElement(kind === 'ol' ? 'ol' : 'ul');
+        if (kind === 'task') fresh.className = 'th-ed-tasks';
+        list.after(fresh);
+        fresh.append(li);
+        if (rest.length) {
+          const tail = list.cloneNode(false);
+          tail.append(...rest);
+          fresh.after(tail);
+        }
+        if (!list.children.length) list.remove();
+      }
+      if (kind === 'task') li.dataset.done = String(done); else delete li.dataset.done;
+      if (!hasContent(li)) li.innerHTML = '<br>';
+      if (node.isConnected && node.data) this._caretAt(node, 0); else this._caretIn(li, false);
+      return;
+    }
+    if (kind === 'quote' && node.parentNode.closest('blockquote')) return;
+    node.deleteData(0, off);
+    const line = this._lineBlock(node);
+    if (!line) return;
+    const box = kind === 'quote' ? this._wrapQuote(line).firstChild : this._wrapList(line, kind, done);
+    if (node.isConnected && node.data && box.contains(node)) this._caretAt(node, 0);
+    else this._caretIn(box, false);
+  }
+
+  /** The text node is the first thing on its line (after nothing, or a `<br>`) in a block. */
+  _startsLine(node) {
+    const parent = node.parentNode;
+    if (parent !== this.ed && !BLOCKISH.test(parent.nodeName)) return false;
+    let prev = node.previousSibling;
+    while (prev && prev.nodeType === 3 && !prev.data) prev = prev.previousSibling;
+    return !prev || prev.nodeName === 'BR' || (prev.nodeType === 1 && !isInlineNode(prev));
   }
 
   _inlineShortcut() {
@@ -512,6 +662,30 @@ export class Composer {
     const r = document.createRange();
     r.selectNodeContents(el);
     r.collapse(!end ? true : false);
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+  }
+
+  _caretAt(node, offset) {
+    const s = getSelection();
+    s.removeAllRanges();
+    const r = document.createRange();
+    r.setStart(node, offset);
+    r.collapse(true);
+    s.addRange(r);
+  }
+
+  /** The caret at the very end of the text (inside the last line, not after its block). */
+  _caretEnd() {
+    let n = this.ed;
+    while (n.lastChild?.nodeType === 1 && !/^(BR|IMG)$/.test(n.lastChild.nodeName)) n = n.lastChild;
+    const last = n.lastChild;
+    const r = document.createRange();
+    if (last?.nodeType === 3) r.setStart(last, last.length);
+    else if (last?.nodeName === 'BR') r.setStartBefore(last);
+    else { r.selectNodeContents(n); r.collapse(false); }
+    r.collapse(true);
     const s = getSelection();
     s.removeAllRanges();
     s.addRange(r);
