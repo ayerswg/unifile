@@ -43,6 +43,7 @@
 #th-spectrum {
   position: relative;
   flex: none;
+  padding-top: 6px;             /* the markers stand taller than the band: room under the status bar */
   z-index: 20;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
@@ -288,9 +289,12 @@
 
 /* ── Composer (composer.js — a formatted box, Slack's manners) ───────────── */
 
+/* The footer IS the box (composer.js puts .th-box on its host), so the safe
+   areas are MARGINS: padding would sit inside the border, and the border would
+   run into the screen's rounded corners under the home indicator. */
 #th-compose {
   flex: none;
-  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  margin: 6px max(8px, env(safe-area-inset-right)) max(8px, calc(env(safe-area-inset-bottom) + 2px)) max(8px, env(safe-area-inset-left));
   background: var(--bg);
 }
 #th-compose[hidden] { display: none; }
