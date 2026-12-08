@@ -11,11 +11,11 @@ time to find. Keep it up to date as the design evolves.
 **The brand is `{…}` — curly braces in a monospaced font.** Every app has two
 spellings, both from the single source `src/core/brand.js` (`APPS`, `appName()`,
 `appMark()`): a *name* in braces (`{document}`, `{diagram}`, `{compose}`,
-`{write}`, `{draft}`, `{slides}`, `{spreadsheet}`, `{notes}`) and a *mark* — one UTF-8 TEXT glyph (never an emoji) in
-braces (`{¶}`, `{◇}`, `{♪}`, `{✎}`, `{⌂}`, `{▭}`, `{▦}`, `{⊛}`). The mark IS the app icon
+`{write}`, `{draft}`, `{slides}`, `{spreadsheet}`, `{notes}`, `{threads}`) and a *mark* — one UTF-8 TEXT glyph (never an emoji) in
+braces (`{¶}`, `{◇}`, `{♪}`, `{✎}`, `{⌂}`, `{▭}`, `{▦}`, `{⊛}`, `{≋}`). The mark IS the app icon
 (`build/icons.mjs` renders it as SVG text; `gen-icons.mjs` rasterizes the PNGs),
 heads the phone title bar, and sits beside the name on the site. Build ids stay
-`markdown` / `mermaid` / `abcjs` / `upub` / `udraft` / `slides` / `spreadsheet` / `notes`; "uPub"/"uDraft"/"uDoc"/
+`markdown` / `mermaid` / `abcjs` / `upub` / `udraft` / `slides` / `spreadsheet` / `notes` / `threads`; "uPub"/"uDraft"/"uDoc"/
 "uDraw"/"uNote" in older comments and plans are the retired u-codenames of the
 same apps. Glyphs were picked for having no emoji presentation; action glyphs
 that do (▶ ⏸ ⚙) get U+FE0E appended (`actions.js`).
@@ -117,6 +117,9 @@ src/
   udraft/            The uDraft variant's own shell (see "uDraft")
     main.js, app.js, syntax.js, guide-content.js
   core/udraft/       uDraft's pure engine (Node-tested, no DOM): parse.js, layout.js, svg.js
+  threads/           The {threads} variant's own shell (see "{threads}"): main.js, app.js
+  core/threads/      {threads}' pure core (Node-tested `test/threads.test.mjs`): model.js (text ⇄ threads, spectrum,
+                     completion, tasks), markdown.js (the comments' small Markdown, paste-to-link)
   model/registry.js  Document "models" (flow | grid | spatial | timeline | graph) — chosen via front-matter `model:`
   layout/            Renderers for models + flow layouts (webpage/document/slides)
   ui/                App shell + everything DOM
@@ -177,8 +180,8 @@ dist/                Build output (gitignored)
 esbuild, IIFE bundle, compile-time `define`s. Key flags/modes:
 
 - **Every content type is its own dedicated single-DSL build** (one DSL bundled in, no runtime plugins). There is no "universal" multi-DSL app and no drag-drop plugin system — both were removed.
-- `node build/build.mjs` (no flags) → builds **every** variant in `DSL_META`: `markdown`(md), `mermaid`(mer), `abcjs`(abc), `upub`(upub), `udraft`(dft), `slides`(sld), `spreadsheet`(sht), `notes`(nts). Output per variant: `dist/unifile.<abbrev>.html` (quine) + `dist/pwa-<abbrev>/` (PWA).
-- A variant can ship its **own shell** instead of the standard `ui/app.js` one: `DSL_META.<id>.entry` (module relative to `src/`) replaces the generated entry, `DSL_META.<id>.css` replaces `styles/app.css`. The `upub` and `udraft` variants use this (see below) — no CodeMirror, no DSL registry, their own CSS.
+- `node build/build.mjs` (no flags) → builds **every** variant in `DSL_META`: `markdown`(md), `mermaid`(mer), `abcjs`(abc), `upub`(upub), `udraft`(dft), `slides`(sld), `spreadsheet`(sht), `notes`(nts), `threads`(thr). Output per variant: `dist/unifile.<abbrev>.html` (quine) + `dist/pwa-<abbrev>/` (PWA).
+- A variant can ship its **own shell** instead of the standard `ui/app.js` one: `DSL_META.<id>.entry` (module relative to `src/`) replaces the generated entry, `DSL_META.<id>.css` replaces `styles/app.css`. The `upub`, `udraft` and `threads` variants use this (see below) — no CodeMirror, no DSL registry, their own CSS.
 - `npm test` → `node --test test/**` — pure Node, no browser: the uDraft core, the library (`test/library.test.mjs`), page config, emoji, etc.
 - `--dsl=<variant>` → build just that one variant.
 - `--dev` → unminified + inline sourcemaps. `--no-pwa` → skip the PWA (fast iteration).
@@ -1427,6 +1430,53 @@ is **cross-file aware** — the first DSL that reads other documents. It bundles
 - **Not done / ideas**: links are not rewritten when a page is renamed (use `aliases:`); no `@Person`
   mentions, no databases / views, no graph export, no column windowing of the backlinks on huge
   workspaces; the index re-reads the library at most every 1.5 s during typing (fine for hundreds of notes).
+
+## {threads} (`src/threads/` + `src/core/threads/` + `src/styles/threads.css`, 2026-12)
+
+Long-running tasks followed to their end (abbrev `thr`, dslType `threads`, mark `{≋}`). Its OWN shell like
+{write}/{draft} (`DSL_META.threads.entry` = `threads/main.js`, css = `styles/threads.css`, which `@import`s
+upub.css for the shared wr-* sheets/toasts/library list/history), reusing `ShellLibrary` (`upub/library.js`)
+for documents + Save + Open from device. Single user: no authors on notes. Designed for a phone or a tall,
+THIN window: on a wide screen the app is a ≤ 520px centred column; an installed desktop app narrows its own
+window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
+Narrow window retries and says so).
+
+- **The text (`core/threads/model.js`, pure).** `# Name` opens a thread; `key: value` lines right under it are
+  its settings — `spectrum:` (0 = red/most important … 1 = violet), `opened:`, `done:` (ISO UTC), unknown keys
+  kept; `## <ISO time>` opens a note (a `##` line that is not a time is body text). A body line starting `#` is
+  written `\#` (fences untouched). `serialize` is canonical (threads in spectrum order, notes in time order) and
+  round-trips byte-identically. The app keeps the PARSED model and writes the text back after every change
+  (`_changed`); threads are keyed by `opened` and notes by `at` (unique — `addThread`/`addComment`/`parse` nudge
+  collisions by a second), because names and ranks move. The open thread key rides on `data.activeThread`, the
+  composer drafts on `data.drafts` (both outside the text).
+- **The spectrum IS the top bar** (`_bindBand`). `hueAt(p) = p·270°`; `colorAt(p, dark)` bends lightness with
+  the hue so yellow/green stay readable; the open thread's colour is set as `--tc` AND `--accent` on the app
+  root (note outlines, buttons, links, sheet primaries follow), `--on-tc` = text on it. Gestures: mouse hover
+  (or any touch on the band) opens `#th-labels` — every name as a chip under its marker, stacked into lanes so
+  none overlap, the nearest lit; tap / scrub-and-release opens the nearest thread; a drag that STARTS on the open
+  thread's marker (10px mouse / 22px touch) re-ranks it live (cancel restores); double-click empty band = new
+  thread there. `touch-action: none` on the band; pointer capture on pointerdown is fine here (the band handles
+  its own pointerup — no click retargeting involved). The new-thread / re-rank sheets use a bigger picker
+  (`_pickerHtml`/`_bindPicker`). Alt-←/→ step threads.
+- **Completion:** `done:` set → the thread stays on the band (hollow marker, faded label) until local midnight
+  after THREE FULL DAYS following the completion day (`retiresAt`: done Mon 14:00 → gone Fri 00:00), then
+  `isRetired` → off the band, listed under ⋯ → All threads → Archive (still readable, reopenable). Nothing is
+  deleted by retirement. The band re-renders hourly and on returning to the foreground.
+- **Notes (`core/threads/markdown.js`, pure):** a deliberately small Markdown — paragraphs (newline = `<br>`),
+  bold/italic/strike/code, fences, quotes, lists, links (http/https/mailto only; `asUrl` also accepts
+  `www.`/bare domains with a common TLD — `notes.txt` is not a URL), bare URLs, `![](asset)` images, tasks. ALL
+  user text is escaped — no sanitiser needed. **Paste:** image files → document ASSETS (`data.assets`, as in
+  {slides}; rasters > 2000px downscaled; `paste-<stamp>.png` names) with `![](name)` at the caret; a URL pasted
+  over a selection → `[selection](url)` (`linkSelection`). Assets are pruned only at SAVE (`commit`), against
+  the text, the drafts and the serialized history — never on autosave (a pasted image in an unsent draft must
+  survive). Ctrl/⌘+Enter posts; a note's ⋯ = edit in place / copy / delete.
+- **Tasks:** `[ ]` / `[x]` at a line start, with or without a `-`/`1.` bullet (`tasksOf`, fences skipped);
+  ticking a box rewrites that note's text (`toggleTask`) and patches the DOM in place (no scroll jump). The
+  **Tasks** tab (Alt+T) lists the thread's tasks — To do / All — and tapping a task's text jumps to the thread
+  view, scrolls to the note and flashes the task (`_jumpTo`). In the Tasks tab the composer adds tasks (Enter =
+  one `- [ ] …` per line).
+- Top/bottom jump buttons float at the stream's right edge once you are 240px from either end; opening a thread
+  lands at the latest note. Exports: the text (.md), a readable .html (images inlined), the quine copy.
 
 ## Mobile / iOS (hard-won — read before touching layout)
 

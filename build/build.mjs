@@ -16,7 +16,7 @@
  *   dist/unifile.<abbrev>.html   standalone quine for each DSL
  *   dist/pwa-<abbrev>/            installable PWA for each DSL
  *
- *   --dsl=<variant>      build just one variant (markdown | mermaid | abcjs | upub | udraft | slides | spreadsheet | notes)
+ *   --dsl=<variant>      build just one variant (markdown | mermaid | abcjs | upub | udraft | slides | spreadsheet | notes | threads)
  *     e.g. `node build/build.mjs --dsl=abcjs` → dist/unifile.abc.html (offline piano)
  *
  * npm scripts
@@ -176,6 +176,10 @@ const DSL_META = {
   // {notes}: connected block notes — the standard shell with ONLY the notes DSL
   // (its own marked instance; the workspace index reads the library).
   notes:     { abbrev: 'nts',  plugins: ['notes'],               defaultDslType: 'notes',    label: appName('notes')    },
+  // {threads}: long-running tasks as timestamped comment threads on a priority
+  // spectrum — its own phone-first shell (src/threads/), like {write}/{draft}.
+  threads:   { abbrev: 'thr',  plugins: [],                      defaultDslType: 'threads',  label: appName('threads'),
+               entry: 'threads/main.js', css: 'styles/threads.css' },
 };
 
 if (dslArg && !DSL_META[dslArg]) {

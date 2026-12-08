@@ -11,7 +11,7 @@
  *   dist/pwa-md/           → docs/pwa-md/                  (Markdown PWA)
  *   dist/pwa-mer/          → docs/pwa-mer/                 (Mermaid PWA)
  *   dist/pwa-abc/          → docs/pwa-abc/                 (ABC PWA)
- *   … and pwa-upub / pwa-dft / pwa-sld / pwa-sht / pwa-nts likewise
+ *   … and pwa-upub / pwa-dft / pwa-sld / pwa-sht / pwa-nts / pwa-thr likewise
  *
  * Run:  npm run build:site
  * (builds every dedicated variant first, then copies)
@@ -75,6 +75,7 @@ const FILES = [
   ['unifile.sld.html',  'dl/unifile.sld.html'],
   ['unifile.sht.html',  'dl/unifile.sht.html'],
   ['unifile.nts.html',  'dl/unifile.nts.html'],
+  ['unifile.thr.html',  'dl/unifile.thr.html'],
 ];
 const DIRS = [
   ['pwa-md',   'pwa-md'],
@@ -85,6 +86,7 @@ const DIRS = [
   ['pwa-sld',  'pwa-sld'],
   ['pwa-sht',  'pwa-sht'],
   ['pwa-nts',  'pwa-nts'],
+  ['pwa-thr',  'pwa-thr'],
 ];
 
 // Stale artifacts to delete from docs/ (the universal multi-DSL build is gone,

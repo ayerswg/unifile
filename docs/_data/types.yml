@@ -122,3 +122,20 @@
     - A graph of the workspace, and search with highlighted hits (Ctrl+K)
   pwa: /pwa-nts/
   download: /dl/unifile.nts.html
+
+- id: threads
+  title: "{threads}"
+  tagline: Long-running tasks followed to their end — timestamped threads on a priority spectrum, offline.
+  overview: >
+    Each thing you are seeing through gets a thread: a running log of
+    timestamped notes in simple Markdown, with pasted images and `[ ]` tasks.
+    Threads sit along a colour spectrum at the top — red on the left is what
+    matters most — and every thread wears its colour. Slide a thread along the
+    band to re-rank it, flip to the task list to see what is left, and complete
+    a thread when it is done; it fades from the band three days later.
+  features:
+    - Works 100% offline — no server, no account, no sync
+    - Any number of threads, ranked by dragging them along the spectrum
+    - "[ ] tasks inside comments, with a to-do list view that jumps back to context"
+  pwa: /pwa-thr/
+  download: /dl/unifile.thr.html
