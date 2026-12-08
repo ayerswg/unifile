@@ -1450,8 +1450,11 @@ for its record + Save + History — but **ONE document per device** (the user's 
 no "Documents"/"Rename document" in ⋯; `_loadDocument` names it `crystal` (`data.apiName`; a document named `threads`
 before the rename keeps that name — names are fixed at genesis) so Save never prompts and writes `crystal-A00.uni`…; ⋯ → **Restore from a file…** (`_restoreFromFile`) replaces the threads with a picked copy as
 an unsaved change (no new record). Single user: no authors on notes. Designed for a phone or a tall,
-THIN window: on a wide screen the app is a ≤ 520px centred column; an installed desktop app narrows its own
-window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
+THIN window but RESPONSIVE (the user's call): below 560px it fills the screen; wider, it is a ≤ 520px centred column
+by default or, on request, the FULL window (`data-layout="full"` on the root, the user pref `thrLayout`, app.js
+`_setLayout`; the header's ⇔ `#th-width` shown only from 600px, ⋯ → Full width / Narrow column, Settings → Width,
+Mod+Shift+\; in full the thread's notes and the composer cap at 1100px, the band + header span the window). An
+installed desktop app narrows its own window once (`_narrowOnce` → `window.resizeTo`, allowed only in app windows — a tab can't resize itself; ⋯ →
 Narrow window retries and says so).
 
 - **The text (`core/threads/model.js`, pure).** `# Name` opens a thread; `key: value` lines right under it are

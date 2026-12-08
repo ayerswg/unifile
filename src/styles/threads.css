@@ -7,8 +7,10 @@
  * composer.  The open thread's colour is `--tc` (also `--accent`), set on the
  * app root by app.js `_applyColor`; `--on-tc` is the text on it.
  *
- * Built for a phone or a tall, thin window: on a wide screen the app stays a
- * ≤ 520px column in the middle.
+ * Built for a phone or a tall, thin window, but responsive: below 560px it
+ * fills the screen; wider, it is a ≤ 520px column in the middle unless the user
+ * chose the full window (`data-layout="full"`, app.js `_setLayout`), where the
+ * thread's notes and the composer cap at a readable 1100px.
  */
 
 @import "./upub.css";
@@ -23,8 +25,12 @@
 }
 @media (min-width: 560px) {
   html, body { background: var(--bg-alt); }
-  #unifile-app.th-app { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+  #unifile-app.th-app:not([data-layout="full"]) { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 }
+#unifile-app.th-app[data-layout="full"] { left: 0; width: 100%; }
+#unifile-app.th-app[data-layout="full"] #th-list { max-width: 1100px; margin-left: auto; margin-right: auto; }
+#unifile-app.th-app[data-layout="full"] #th-compose { width: 100%; max-width: 1100px; margin-left: auto; margin-right: auto; box-sizing: border-box; }
+#th-width[hidden] { display: none; }
 
 .th-mut { color: var(--dim); }
 .th-small { font-size: 12.5px; line-height: 1.45; }

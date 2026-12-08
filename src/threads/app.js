@@ -48,6 +48,7 @@ import {
 import { renderComment, inline, esc } from '../core/threads/markdown.js';
 import { Composer } from './composer.js';
 import { appMarkHtml, CRYSTAL } from '../core/brand.js';
+import { formatShortcut } from '../core/keys.js';
 
 const VERSION = BUILD.version;
 const BUILT = BUILD.built || 'dev';
@@ -57,6 +58,8 @@ const APP = 'threads';
 const MAX_EDGE = 2000;
 
 const ICONS = {
+  expand: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>',
+  collapse: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l5 5-5 5M20 7l-5 5 5 5"/></svg>',
   dots: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
   top: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5h12M12 20V9M7 14l5-5 5 5"/></svg>',
   bottom: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19h12M12 4v11M7 10l5 5 5-5"/></svg>',
@@ -251,6 +254,7 @@ export class ThreadsApp {
           <button data-view="thread" role="tab">Thread</button>
           <button data-view="tasks" role="tab">Tasks <b class="th-count"></b></button>
         </div>
+        <button id="th-width" class="wr-icon-btn" hidden></button>
         <button id="th-menu" class="wr-icon-btn" title="Menu" aria-label="Menu">${ICONS.dots}</button>
       </header>
       <main id="th-main">
@@ -267,6 +271,9 @@ export class ThreadsApp {
 
     document.getElementById('th-name').addEventListener('click', () => this.active ? this._threadMenu() : this._newThreadSheet());
     document.getElementById('th-menu').addEventListener('click', () => this._appMenu());
+    document.getElementById('th-width').addEventListener('click', () => this._setLayout(this._layout() === 'full' ? 'column' : 'full'));
+    this._applyLayout();
+    addEventListener('resize', () => this._refreshWidthBtn());
     root.querySelector('.th-seg').addEventListener('click', (e) => {
       const v = e.target.closest('[data-view]')?.dataset.view;
       if (v) this.setView(v);
@@ -989,6 +996,7 @@ export class ThreadsApp {
       if (mod && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save(); return; }
       if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save({ major: true }); return; }
       if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); this._step(e.key === 'ArrowLeft' ? -1 : 1); return; }
+      if (mod && e.shiftKey && e.code === 'Backslash' && this._canWiden()) { e.preventDefault(); this._setLayout(this._layout() === 'full' ? 'column' : 'full'); return; }
       if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); this.setView(this.view === 'tasks' ? 'thread' : 'tasks'); return; }
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') || document.activeElement?.isContentEditable;
       if (typing || !document.getElementById('wr-overlay').hidden) return;
@@ -1016,6 +1024,7 @@ export class ThreadsApp {
         <button data-act="source">Edit as text…</button>
         <button data-act="export">Export…</button>
         <hr>
+        ${this._canWiden() ? `<button data-act="layout">${this._layout() === 'full' ? 'Narrow column' : 'Full width'} <span class="wr-menu-ver">${formatShortcut('Mod-Shift-\\')}</span></button>` : ''}
         ${desktop ? '<button data-act="narrow">Narrow window</button>' : ''}
         <button data-act="guide">Guide</button>
         <button data-act="settings">Settings</button>
@@ -1034,7 +1043,8 @@ export class ThreadsApp {
         restore: () => this._restoreFromFile(),
         source: () => this._sourceSheet(),
         export: () => this._openExport(),
-        narrow: () => this._narrow(true),
+        layout: () => this._setLayout(this._layout() === 'full' ? 'column' : 'full'),
+        narrow: () => { this._setLayout('column'); this._narrow(true); },
         guide: () => this._openGuide(),
         settings: () => this._openSettings(),
         about: () => this._openAbout(),
@@ -1180,11 +1190,16 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
       <div class="wr-sheet-head">Settings</div>
       <div class="wr-sheet-body">
         <label class="wr-field">Your name <input id="th-set-name" type="text" value="${esc(this.prefs.name || '')}" autocomplete="name" placeholder="Stamped on saved versions"></label>
+        <label class="wr-field">Width on a wide screen
+          <select id="th-set-layout"><option value="column">A narrow column</option><option value="full">The full window</option></select>
+        </label>
         <label class="wr-field">Theme
           <select id="th-set-theme"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
         </label>
       </div>`);
     modal.querySelector('#th-set-theme').value = this.prefs.thrTheme || 'auto';
+    modal.querySelector('#th-set-layout').value = this._layout();
+    modal.querySelector('#th-set-layout').addEventListener('change', (e) => this._setLayout(e.target.value));
     modal.querySelector('#th-set-name').addEventListener('change', (e) => { this.prefs.name = e.target.value; saveUserPrefs({ name: e.target.value }); });
     modal.querySelector('#th-set-theme').addEventListener('change', (e) => {
       this.prefs.thrTheme = e.target.value;
@@ -1243,6 +1258,43 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
     document.getElementById('unifile-app').appendChild(el);
     setTimeout(() => el.classList.add('show'), 10);
     setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, duration);
+  }
+
+  // ── Width: a narrow column by default, the full window on request ─────────
+
+  /**
+   * The app is built for a tall, thin window, but it is responsive: below
+   * ~560px it simply fills the screen, and on anything wider it is a centred
+   * column ('column', the default) or the whole window ('full' — the thread's
+   * notes and the composer then cap at a readable 1100px).  The choice is a
+   * user pref (`thrLayout`): the ⇔ button in the header (shown only when the
+   * window is wide enough for it to matter), ⋯ → Full width / Narrow column,
+   * Settings, Mod+Shift+\.
+   */
+  _layout() { return this.prefs?.thrLayout === 'full' ? 'full' : 'column'; }
+
+  _canWiden() { return innerWidth >= 600; }
+
+  _setLayout(v) {
+    this.prefs.thrLayout = v;
+    saveUserPrefs({ thrLayout: v });
+    this._applyLayout();
+    if (document.getElementById('th-spectrum')?.hasAttribute('data-open')) this._renderLabels();
+  }
+
+  _applyLayout() {
+    document.getElementById('unifile-app').dataset.layout = this._layout();
+    this._refreshWidthBtn();
+  }
+
+  _refreshWidthBtn() {
+    const b = document.getElementById('th-width');
+    if (!b) return;
+    const full = this._layout() === 'full';
+    b.hidden = !this._canWiden();
+    b.innerHTML = full ? ICONS.collapse : ICONS.expand;
+    b.title = full ? 'Narrow column' : 'Full width';
+    b.setAttribute('aria-label', b.title);
   }
 
   // ── A tall, thin window on the desktop ────────────────────────────────────
@@ -1467,6 +1519,8 @@ Any number of crystals can be open at once.</p>
 <li>Use the task-list button (or type <code>[] </code> at the start of a line) to make tasks; tick a box to close it.</li>
 <li><b>Tasks</b> (top right, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the crystal's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
 </ul>
+<h2>Width</h2>
+<p>{crystal} is built for a phone or a tall, thin window. On a wider screen it sits in a narrow column; the <b>⇔</b> button in the header (or ⋯ → Full width, Settings, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\\</kbd>) spreads it across the whole window, and the same button brings the column back.</p>
 <h2>Completing</h2>
 <p>Tap the crystal's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All crystals), where you can still read or reopen it.</p>
 <h2>Saving</h2>
