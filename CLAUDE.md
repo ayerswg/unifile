@@ -1527,6 +1527,12 @@ Narrow window retries and says so).
   **Tasks** tab (Alt+T) lists the thread's tasks — To do / All — and tapping a task's text jumps to the thread
   view, scrolls to the note and flashes the task (`_jumpTo`). In the Tasks tab the composer adds tasks (Enter =
   one `- [ ] …` per line).
+- **The header's ⤓ (`#th-update`, `_forceUpdate`) forces an update** (the user's call — the service worker's own
+  update path did not reliably reach installed phones): it saves the document, refetches the shell with
+  `cache: 'reload'`, unregisters this scope's service worker, deletes the `unifile-thr*` caches and reloads — the
+  page then comes from the network and a fresh worker installs. IndexedDB (the document) is never touched. It
+  always works, whatever the version check says; an accent dot (`data-available`) marks it when the check knows
+  of a newer build. Hidden in a quine / on `file:`.
 - Top/bottom jump buttons float at the stream's right edge once you are 240px from either end; opening a thread
   lands at the latest note. Exports: the text (.md), a readable .html (images inlined), the quine copy.
 

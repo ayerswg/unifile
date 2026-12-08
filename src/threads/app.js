@@ -58,6 +58,7 @@ const APP = 'threads';
 const MAX_EDGE = 2000;
 
 const ICONS = {
+  update: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
   expand: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>',
   collapse: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l5 5-5 5M20 7l-5 5 5 5"/></svg>',
   dots: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
@@ -255,6 +256,7 @@ export class ThreadsApp {
           <button data-view="tasks" role="tab">Tasks <b class="th-count"></b></button>
         </div>
         <button id="th-width" class="wr-icon-btn" hidden></button>
+        <button id="th-update" class="wr-icon-btn" title="Update — reinstall the latest build" aria-label="Update to the latest build" hidden>${ICONS.update}</button>
         <button id="th-menu" class="wr-icon-btn" title="Menu" aria-label="Menu">${ICONS.dots}</button>
       </header>
       <main id="th-main">
@@ -271,6 +273,9 @@ export class ThreadsApp {
 
     document.getElementById('th-name').addEventListener('click', () => this.active ? this._threadMenu() : this._newThreadSheet());
     document.getElementById('th-menu').addEventListener('click', () => this._appMenu());
+    const upd = document.getElementById('th-update');
+    upd.hidden = IS_QUINE || location.protocol === 'file:' || !('serviceWorker' in navigator);
+    upd.addEventListener('click', () => this._forceUpdate());
     document.getElementById('th-width').addEventListener('click', () => this._setLayout(this._layout() === 'full' ? 'column' : 'full'));
     this._applyLayout();
     addEventListener('resize', () => this._refreshWidthBtn());
@@ -1350,6 +1355,7 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
       try {
         const remote = await this._fetchRemoteVersion();
         if (!newerBuild(remote, BUILD)) return;
+        document.getElementById('th-update')?.setAttribute('data-available', '');
         if (isDevChannel()) {
           this._toast(`New build ${formatBuild(remote, { commit: true })} — updating…`, { duration: 10000 });
           this._applyUpdate();
@@ -1358,6 +1364,38 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
         }
       } catch { /* offline */ }
     }, 2500);
+  }
+
+  /**
+   * The header's ⤓ button: reinstall the app from the server, whatever the
+   * version check thinks. The gentle path (`_applyUpdate`) relies on the service
+   * worker noticing a new build; when a phone holds on to an old worker or a
+   * stale HTTP cache, that never happens. This one cannot miss: save the
+   * document (it lives in IndexedDB, which is not touched), refetch the shell
+   * past the HTTP cache, drop this app's service worker + caches, reload.
+   */
+  async _forceUpdate() {
+    if (this._forcing) return;
+    this._forcing = true;
+    const btn = document.getElementById('th-update');
+    btn?.setAttribute('data-busy', '');
+    this._toast('Updating…', { duration: 15000 });
+    try { this._flushDraft(); await this._persistNow(); } catch { /* best effort */ }
+    this._reloading = true; // the controllerchange listener must not reload mid-way
+    const step = (p, ms = 8000) => Promise.race([p, new Promise(r => setTimeout(r, ms))]).catch(() => {});
+    // Refresh the HTTP cache so the reload cannot pick up a stale app.js.
+    await step(Promise.all(['./', './index.html', './app.js', './app.css', './manifest.json', './sw.js']
+      .map(u => fetch(u, { cache: 'reload' }))));
+    await step((async () => {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      const scope = new URL('./', location.href).href;
+      await Promise.all(regs.filter(r => r.scope === scope).map(r => r.unregister()));
+    })());
+    await step((async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => k.startsWith('unifile-thr')).map(k => caches.delete(k)));
+    })());
+    location.reload();
   }
 
   async _fetchRemoteVersion() {
