@@ -1509,11 +1509,11 @@ allowed only in app windows); `_narrowOnce` does it unasked only for someone who
   `<img data-asset>`), a URL over a selection → `createLink`, anything else as plain text. Editing a note in place is a
   second `Composer` (`compact`: Cancel/Save; Esc cancels) mounted after each body render (`_mountEdit`; the in-progress
   value survives a redraw via `_editValue`). Drafts flush per thread (`_flushDraft`, on switch and on pagehide).
-- **Band markers** are the crystal's SILHOUETTE (`CRYSTAL.outline`, app.js `MARKER_SVG`): its own colour inside a
+- **Band markers** are the DRAWN crystal — `CRYSTAL.outline` filled + `CRYSTAL.facets` as dark 1px lines (app.js `MARKER_SVG`; a bare silhouette read as a plain hexagon pill — the user's report): its own colour inside a
   page-colour ring and a text-colour ring (the same path stroked twice under the fill, `vector-effect:
   non-scaling-stroke` so the rings stay in px at every marker size), taller than the band — white ticks vanished over
   the light yellow-greens (the user's "the white fades" report). Done = hollow. The header's `.th-dot` is the same
-  silhouette as a `clip-path` polygon.
+  drawn crystal, small (`DOT_SVG`).
 - **Notes (`core/threads/markdown.js`, pure):** a deliberately small Markdown — paragraphs (newline = `<br>`),
   bold/italic/strike/code, fences, quotes, lists, links (http/https/mailto only; `asUrl` also accepts
   `www.`/bare domains with a common TLD — `notes.txt` is not a URL), bare URLs, `![](asset)` images, tasks. ALL
