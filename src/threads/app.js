@@ -824,9 +824,9 @@ export class ThreadsApp {
   _pickerHtml(value, except = null) {
     const dark = this._isDark();
     const ticks = this._bandThreads().filter(t => t !== except)
-      .map(t => `<span class="th-pick-tick" style="left:${(t.spectrum * 100).toFixed(2)}%;--c:${colorAt(t.spectrum, dark)}" title="${esc(t.name)}"></span>`).join('');
+      .map(t => `<span class="th-mk th-pick-tick" style="left:${(t.spectrum * 100).toFixed(2)}%;--c:${colorAt(t.spectrum, dark)}" title="${esc(t.name)}">${MARKER_SVG}</span>`).join('');
     return `<div class="th-pick" style="--spectrum:${spectrumGradient(dark)}" data-value="${value}">
-      <div class="th-pick-grad"></div>${ticks}<span class="th-pick-handle" style="left:${value * 100}%"></span>
+      <div class="th-pick-grad"></div>${ticks}<span class="th-mk active th-pick-handle" style="left:${value * 100}%">${MARKER_SVG}</span>
     </div>
     <div class="th-pick-legend"><span>most important</span><span>least</span></div>`;
   }
@@ -861,8 +861,8 @@ export class ThreadsApp {
         ${this._pickerHtml(value)}
         <div class="th-sheet-actions"><button class="wr-primary" id="th-new-go">Start crystal</button></div>
       </div>`);
-    const get = this._bindPicker(modal, (v) => { modal.querySelector('.th-pick-handle').style.background = colorAt(v, this._isDark()); });
-    modal.querySelector('.th-pick-handle').style.background = colorAt(value, this._isDark());
+    const get = this._bindPicker(modal, (v) => { modal.querySelector('.th-pick-handle').style.setProperty('--c', colorAt(v, this._isDark())); });
+    modal.querySelector('.th-pick-handle').style.setProperty('--c', colorAt(value, this._isDark()));
     const name = modal.querySelector('#th-new-name');
     const go = () => {
       const n = name.value.trim();

@@ -1472,7 +1472,7 @@ allowed only in app windows); `_narrowOnce` does it unasked only for someone who
   thread's marker (10px mouse / 22px touch) re-ranks it live (cancel restores); double-click empty band = new
   thread there. `touch-action: none` on the band; pointer capture on pointerdown is fine here (the band handles
   its own pointerup — no click retargeting involved). The new-thread / re-rank sheets use a bigger picker
-  (`_pickerHtml`/`_bindPicker`). Alt-←/→ step threads.
+  (`_pickerHtml`/`_bindPicker`) whose ticks + handle are the band's crystal markers (`.th-mk` + `MARKER_SVG`), not pills. Alt-←/→ step threads.
 - **Completion:** `done:` set → the thread stays on the band (hollow marker, faded label) until local midnight
   after THREE FULL DAYS following the completion day (`retiresAt`: done Mon 14:00 → gone Fri 00:00), then
   `isRetired` → off the band, listed under ⋯ → All threads → Archive (still readable, reopenable). Nothing is
