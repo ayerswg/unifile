@@ -49,7 +49,11 @@
 }
 #th-band {
   position: relative;
-  height: 32px;                 /* the touch target … */
+  height: 32px;
+  /* Inset so a crystal at either end (0 / 1) stays whole: the open marker is
+     15px wide plus its rings, scaled 1.15 while dragged. The band's rect IS the
+     0…1 scale (posOf), so the gradient and the markers fill it exactly. */
+  margin: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));                 /* the touch target … */
   cursor: pointer;
   touch-action: none;
 }
@@ -57,11 +61,10 @@
   position: absolute; left: 0; right: 0; top: 12px; height: 8px;   /* … the band itself is thin */
   background: var(--spectrum);
   border-radius: 4px;
-  margin: 0 6px;
   transition: top .15s ease, height .15s ease, border-radius .15s ease;
 }
 #th-spectrum[data-open] .th-band-grad { top: 9px; height: 14px; border-radius: 4px; }
-.th-markers { position: absolute; inset: 0 6px; pointer-events: none; }
+.th-markers { position: absolute; inset: 0; pointer-events: none; }
 /*
  * A marker is the crystal's silhouette (the {crystal} mark's outline, an SVG
  * from app.js MARKER_SVG): the crystal's own colour inside two rings — one in
@@ -388,7 +391,7 @@
 .th-sheet-tc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .th-head-meta { font-size: 12px; font-weight: 400; flex-basis: 100%; }
 
-.th-pick { position: relative; height: 44px; margin: 4px 4px 0; touch-action: none; cursor: pointer; }
+.th-pick { position: relative; height: 44px; margin: 4px 16px 0; touch-action: none; cursor: pointer; }
 .th-pick-grad { position: absolute; left: 0; right: 0; top: 14px; height: 16px; border-radius: 8px; background: var(--spectrum); }
 /* The picker's markers are the band's crystals (.th-mk + MARKER_SVG), bigger. */
 .th-mk.th-pick-tick { top: 10px; width: 12px; height: 24px; margin-left: -6px; pointer-events: none; }
