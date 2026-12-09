@@ -81,7 +81,11 @@
 .th-mk.done .mk-f  { fill: var(--bg); stroke: var(--c); stroke-width: 2px; }
 .th-mk.retired { opacity: .5; }
 .th-mk.active { top: 1px; width: 15px; height: 30px; margin-left: -7.5px; }
-.th-mk.active svg { filter: drop-shadow(0 2px 3px rgba(0,0,0,.3)); }
+/* Glows and shadows are a wide stroke of the crystal's own outline (.mk-g) under the rings,
+   never a CSS filter: WebKit clips a filter on an SVG to the svg's box, and the rings draw
+   outside it, so iOS showed a RECTANGLE where the glow should hug the crystal. */
+.th-mk .mk-g { fill: none; stroke: none; }
+.th-mk.active .mk-g { stroke: rgba(0,0,0,.28); stroke-width: 12px; }
 .th-mk.active .mk-r1 { stroke: var(--fg); stroke-width: 8px; }
 .th-mk.active .mk-r2 { stroke-width: 5px; }
 .th-mk.active.done .mk-f { stroke-width: 3px; }
@@ -91,10 +95,10 @@
 /* A search hit's crystal: lit, the others faded back. */
 #th-spectrum[data-found] .th-mk:not(.found) { opacity: .35; }
 .th-mk.found { top: 1px; width: 15px; height: 30px; margin-left: -7.5px; z-index: 2; }
-.th-mk.found svg { filter: drop-shadow(0 0 6px var(--c)); animation: th-found 1.6s ease-in-out infinite; }
+.th-mk.found .mk-g { stroke: var(--c); stroke-width: 18px; stroke-opacity: .55; animation: th-found 1.6s ease-in-out infinite; }
 .th-mk.found .mk-r1 { stroke: var(--fg); stroke-width: 8px; }
 .th-mk.found .mk-r2 { stroke-width: 5px; }
-@keyframes th-found { 50% { filter: drop-shadow(0 0 1px var(--c)); } }
+@keyframes th-found { 50% { stroke-width: 9px; stroke-opacity: .15; } }
 
 #th-labels {
   position: absolute; left: 6px; right: 6px; top: 100%;

@@ -77,7 +77,7 @@ const ICONS = {
  */
 const MARKER_SVG = (() => {
   const p = (cls) => `<path class="${cls}" d="${CRYSTAL.outline}" vector-effect="non-scaling-stroke"/>`;
-  return `<svg viewBox="3 2 18 36" preserveAspectRatio="none" aria-hidden="true">${p('mk-r1')}${p('mk-r2')}${p('mk-f')}</svg>`;
+  return `<svg viewBox="3 2 18 36" preserveAspectRatio="none" aria-hidden="true">${p('mk-g')}${p('mk-r1')}${p('mk-r2')}${p('mk-f')}</svg>`;
 })();
 
 function seedText(now = Date.now()) {
@@ -1017,7 +1017,7 @@ export class ThreadsApp {
     const out = [];
     if (names.length) {
       out.push(`<div class="th-s-crystals"><span class="th-mut">Crystals</span>${names.map(t =>
-        `<button class="th-s-crystal${t === this.found && this.search.sel < 0 ? ' sel' : ''}" data-key="${t.opened}" style="--c:${colorAt(t.spectrum, dark)}"><span class="th-dot"></span>${markHtml(t.name, termRanges(t.name, terms))}</button>`).join('')}</div>`);
+        `<button class="th-s-crystal${t === this.found && this.search.sel < 0 ? ' sel' : ''}" data-key="${t.opened}" style="--c:${colorAt(t.spectrum, dark)}"><span class="th-dot"></span><span>${markHtml(t.name, termRanges(t.name, terms))}</span></button>`).join('')}</div>`);
     }
     out.push(`<div class="th-s-count">${hits.length ? `${hits.length === 200 ? '200+' : hits.length} ${hits.length === 1 ? 'note' : 'notes'}` : 'No notes match'}</div>`);
     hits.forEach((h, i) => {
