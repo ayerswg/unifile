@@ -26,8 +26,8 @@
  *
  * Band gestures (`_bindBand`): hover = every thread's name appears under the
  * band (the nearest one lit); tap / scrub-and-release = open the nearest
- * thread; drag the OPEN thread's marker = re-rank it; double-click empty band
- * = a new thread there.
+ * thread; drag the OPEN thread's marker = re-rank it; a plain tap on an empty
+ * stretch of the band = a new thread there.
  */
 
 import {
@@ -386,7 +386,7 @@ export class ThreadsApp {
     const dark = this._isDark();
     const threads = this._bandThreads();
     if (!threads.length) {
-      wrap.innerHTML = '<div class="th-lb-empty">No crystals yet — double-click the band or use the menu → New crystal</div>';
+      wrap.innerHTML = '<div class="th-lb-empty">No crystals yet — click the band to start one</div>';
       wrap.style.height = '';
       return;
     }
@@ -450,7 +450,7 @@ export class ThreadsApp {
       const reach = e.pointerType === 'mouse' ? 10 : 22;
       const a = this.active && !isRetired(this.active) ? this.active : null;
       const onActive = a && Math.abs(a.spectrum * w - x) <= reach;
-      drag = { id: e.pointerId, mode: onActive ? 'move' : 'scrub', x0: e.clientX, latched: false, from: a?.spectrum };
+      drag = { id: e.pointerId, mode: onActive ? 'move' : 'scrub', x0: e.clientX, moved: false, reach, latched: false, from: a?.spectrum };
       try { band.setPointerCapture(e.pointerId); } catch { /* stale id */ }
       open();
       highlight(onActive ? a : this._nearest(p));
@@ -468,6 +468,7 @@ export class ThreadsApp {
         this._renderBand();
         this._renderLabels(this.active);
       } else {
+        if (Math.abs(e.clientX - drag.x0) >= 6) drag.moved = true;
         highlight(this._nearest(p));
       }
     });
@@ -482,7 +483,16 @@ export class ThreadsApp {
         this._changed({ body: false });
         this._toast(`${this.active.name} re-ranked`);
       } else {
-        const t = d.mode === 'move' ? this.active : this._nearest(posOf(e).p);
+        // A plain tap on an empty stretch of the band starts a crystal there; a
+        // tap on a marker (or a scrub, released anywhere) opens the nearest one.
+        const { p, x, w } = posOf(e);
+        const onMarker = this._bandThreads().some(t => Math.abs(t.spectrum * w - x) <= d.reach);
+        if (d.mode === 'scrub' && !d.moved && !onMarker) {
+          close(0);
+          this._newThreadSheet(Math.round(p * 1000) / 1000);
+          return;
+        }
+        const t = d.mode === 'move' ? this.active : this._nearest(p);
         if (t && t !== this.active) this.select(t);
       }
       if (e.pointerType !== 'mouse') close(900);
@@ -490,11 +500,6 @@ export class ThreadsApp {
     };
     band.addEventListener('pointerup', (e) => end(e, false));
     band.addEventListener('pointercancel', (e) => end(e, true));
-    band.addEventListener('dblclick', (e) => {
-      const { p, x, w } = posOf(e);
-      const hit = this._bandThreads().some(t => Math.abs(t.spectrum * w - x) < 10);
-      if (!hit) this._newThreadSheet(p);
-    });
     labels.addEventListener('pointerdown', (e) => { if (e.target.closest('.th-lb')) open(); });
     labels.addEventListener('click', (e) => {
       const key = e.target.closest('.th-lb')?.dataset.key;
@@ -575,6 +580,8 @@ export class ThreadsApp {
         <span class="th-mut">${isRetired(t) ? 'Archived' : `On the band until the end of ${esc(fmtDay(gone - 1))}`}</span>
         <button class="wr-lib-link" data-act="reopen">Reopen</button>
       </div>`);
+    } else {
+      out.push(`<div class="th-complete"><button class="th-complete-btn" data-act="complete" title="Mark this crystal done — it stays on the band for three days">✓ Complete crystal</button></div>`);
     }
     return out.join('');
   }
@@ -644,6 +651,7 @@ export class ThreadsApp {
       if (act === 'new-thread') this._newThreadSheet();
       else if (act === 'all-threads') this._threadsSheet();
       else if (act === 'reopen') this._setDone(false);
+      else if (act === 'complete') this._setDone(true);
       else if (act === 'comment-menu') this._commentMenu(+art.dataset.at);
       else if (act === 'copy-link') this._copyLink(this.active, this._comment(art.dataset.at));
       else if (act === 'to-thread') this.setView('thread');
@@ -1225,7 +1233,10 @@ export class ThreadsApp {
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); this.openSearch(); return; }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save(); return; }
       if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save({ major: true }); return; }
-      if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); this._step(e.key === 'ArrowLeft' ? -1 : 1); return; }
+      // Crystals switch like browser tabs: Ctrl+Tab / Ctrl+Shift+Tab (and Ctrl+PageDown /
+      // PageUp, which a browser tab lets through where it keeps Ctrl+Tab for itself).
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') { e.preventDefault(); this._step(e.shiftKey ? -1 : 1); return; }
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); this._step(e.key === 'PageUp' ? -1 : 1); return; }
       if (mod && e.shiftKey && e.code === 'Backslash' && this._canWiden()) { e.preventDefault(); this._setLayout(this._layout() === 'full' ? 'column' : 'full'); return; }
       if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); this.setView(this.view === 'tasks' ? 'thread' : 'tasks'); return; }
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') || document.activeElement?.isContentEditable;
@@ -1819,7 +1830,8 @@ Any number of crystals can be open at once.</p>
 <li>The colour band at the top holds every crystal: <b>red on the left matters most</b>, violet on the right least. The open crystal wears its colour.</li>
 <li><b>Hover</b> the band (or slide a finger along it) to see all the names; release on one, or click its name, to open it.</li>
 <li><b>Drag the open crystal's marker</b> along the band to re-rank it — or tap its name → Re-rank.</li>
-<li><b>Double-click</b> an empty spot of the band to start a crystal there. <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> step between crystals.</li>
+<li><b>Click an empty spot</b> of the band to start a crystal there. <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> step between crystals, like browser tabs (in a browser tab, which keeps those for itself, <kbd>Ctrl</kbd>+<kbd>PgDn</kbd> / <kbd>PgUp</kbd>).</li>
+<li>Done with one? <b>Complete crystal</b> at the end of its thread (or in the menu). It stays on the band, hollow, for three days, then moves to the archive.</li>
 </ul>
 <h2>Notes</h2>
 <ul>

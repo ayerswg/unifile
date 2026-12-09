@@ -264,6 +264,16 @@
 }
 .th-done-note .th-mut { font-weight: 400; font-size: 12.5px; }
 
+/* Complete crystal — at the end of an open thread. */
+.th-complete { display: flex; justify-content: center; margin: 22px 0 6px; }
+.th-complete-btn {
+  font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  padding: 7px 16px; border-radius: 999px;
+  border: 1.5px solid var(--tc); background: transparent; color: var(--tc);
+}
+.th-complete-btn:hover { background: var(--tc-soft); }
+.th-complete-btn:active { background: var(--tc); color: var(--on-tc); }
+
 /* A note's header actions: the link button shows on hover (always, on touch it lives in ⋯). */
 .th-c-acts { display: flex; align-items: center; }
 .th-c-link {
