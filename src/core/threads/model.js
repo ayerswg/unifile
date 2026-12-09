@@ -317,3 +317,61 @@ export function taskCounts(thread) {
   const all = threadTasks(thread);
   return { open: all.filter(t => !t.done).length, total: all.length };
 }
+
+// ── Note references (a link to one note, Slack's "Copy link") ───────────────
+
+/**
+ * A note is addressed by its crystal's `opened` time and its own `at` time
+ * (notes are unique per crystal only).  In the text a reference is ONE token,
+ * `crystal:20261201T100000Z/20261202T093000Z` — compact stamps, nothing the
+ * Markdown reads — so a note can quote another and the text stays plain.  The
+ * copied link is the app's own URL with the token as its hash (it opens the
+ * app on that note from anywhere on the device); a paste of either turns into
+ * the token.
+ */
+const COMPACT = '\\d{8}T\\d{6}Z';
+export const REF_SOURCE = `crystal:(${COMPACT})\\/(${COMPACT})`;
+/** A token in running text (not glued to a word, a path or a URL's `#`). */
+export const refRe = () => new RegExp(`(?<![\\w/#.-])${REF_SOURCE}(?![\\w/])`, 'g');
+
+export const compactStamp = (ms) => isoStamp(ms).replace(/[-:]/g, '');
+
+export function parseCompact(s) {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(String(s ?? ''));
+  if (!m) return null;
+  const ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** The token for a note of a crystal. */
+export function noteRef(thread, comment) {
+  return `crystal:${compactStamp(thread.opened)}/${compactStamp(comment.at)}`;
+}
+
+/** `{ thread, at, token }` of a token's two stamps (null when malformed). */
+export function parseNoteRef(token) {
+  const m = new RegExp(`^${REF_SOURCE}$`).exec(String(token ?? '').trim());
+  if (!m) return null;
+  const thread = parseCompact(m[1]), at = parseCompact(m[2]);
+  return thread == null || at == null ? null : { thread, at, token: m[0] };
+}
+
+/**
+ * The token a PASTE (or an opened URL's hash) carries: the bare token, or any
+ * URL / hash ending in `#crystal:…` — whatever the origin, so a link copied on
+ * dev.unifile.app still lands.  Null for anything else.
+ */
+export function refFromText(text) {
+  const t = String(text ?? '').trim();
+  if (!t || /\s/.test(t)) return null;
+  const m = new RegExp(`(?:^|#)(${REF_SOURCE})$`).exec(t);
+  return m ? parseNoteRef(m[1])?.token ?? null : null;
+}
+
+/** `{ thread, comment }` a reference points at (either may be null). */
+export function findNote(model, ref) {
+  const r = typeof ref === 'string' ? parseNoteRef(ref) : ref;
+  if (!r) return { thread: null, comment: null };
+  const thread = findThread(model, r.thread);
+  return { thread, comment: thread?.comments.find(c => c.at === r.at) ?? null };
+}

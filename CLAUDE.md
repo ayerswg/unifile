@@ -125,7 +125,8 @@ src/
   threads/           The {crystal} variant's own shell (build id `threads`, see "{crystal}"): main.js, app.js, composer.js (the
                      formatted note box), rich-md.js (its DOM → the notes' Markdown)
   core/threads/      {crystal}'s pure core (Node-tested `test/threads.test.mjs`): model.js (text ⇄ threads, spectrum,
-                     completion, tasks), markdown.js (the comments' small Markdown, paste-to-link)
+                     completion, tasks, note references), markdown.js (the comments' small Markdown,
+                     paste-to-link), search.js (search every note)
   model/registry.js  Document "models" (flow | grid | spatial | timeline | graph) — chosen via front-matter `model:`
   layout/            Renderers for models + flow layouts (webpage/document/slides)
   ui/                App shell + everything DOM
@@ -1532,6 +1533,30 @@ allowed only in app windows); `_narrowOnce` does it unasked only for someone who
   page then comes from the network and a fresh worker installs. IndexedDB (the document) is never touched. It
   always works, whatever the version check says; an accent dot (`data-available`) marks it when the check knows
   of a newer build. Hidden in a quine / on `file:`.
+- **The header is two things (2026-12, the user's "too busy" call): the crystal's name = THE menu, and ⌕.** The
+  Thread|Tasks toggle, ⇔ width, ⤓ update and the separate ⋯ app menu are gone — `_menu()` holds them all (Tasks /
+  Back to the thread, crystal verbs, all/new, save/history/restore/text/export, width, Update = `_forceUpdate`,
+  guide/settings/about). Unsaved-to-device = a dot on the caret (`#th-name.needs-save`); an available update = a dot on
+  the menu's Update row (`_updateAvailable`). The Tasks view shows a "Tasks" tag after the name and a "‹ Thread" back
+  button in its bar.
+- **Search (⌕, Mod+K, `/`; `core/threads/search.js`, pure).** `#unifile-app[data-search]` swaps the name for one
+  full-width field and `_renderBody` renders `_searchHtml` instead of the stream (composer + jump buttons hidden): every
+  NOTE of every crystal (archived too) where each term (`parseTerms`: words, `"phrases"`, folded case/accents with a
+  one-char-per-char `fold` so indices stay valid) is in the note's text (`noteText`) OR its crystal's name, newest
+  first, a `snippet` around the first hit with `<mark>`s; name matches also show as chips above. Tap / ↑↓ = select →
+  `this.found` lights that crystal's band marker (`.th-mk.found`, the others fade via `#th-spectrum[data-found]`); a
+  second tap, the row's Open ›, or Enter = `_showNote(t, at, {terms})`: closes search, opens the thread, scrolls +
+  flashes the note and marks the terms in it (`markTerms`). Esc / × restores the stream and its scroll.
+- **Note references (Slack's "Copy link"; `model.js noteRef/parseNoteRef/refFromText/findNote`).** A note is
+  addressed by crystal `opened` + note `at` (notes are unique per crystal only): the token
+  `crystal:20261201T100000Z/20261202T093000Z` lives in the text. ⋯ → Copy link (and a hover link button) copies the
+  app URL with the token as its HASH (`_openHash` at boot + `hashchange` opens the app on that note, any origin); a
+  paste of URL or token into the composer becomes a `contenteditable=false` chip (`refChip`, `data-ref` → the token in
+  `rich-md.js`). Rendering goes through `renderRef` (markdown.js): a line that is ONLY a token = a preview card
+  (`_renderRef` block: the whole note when short, a masked few lines + "Open the whole note" when > 280 chars / 5 lines
+  / has a fence; nested refs inline), elsewhere an inline chip; missing notes say so. Clicks on `[data-ref]` (outside
+  an editor) jump via `_goToRef` — checked BEFORE the task checkbox handler, since a card's preview carries the
+  referenced note's checkboxes (inert, `pointer-events: none`).
 - Top/bottom jump buttons float at the stream's right edge once you are 240px from either end; opening a thread
   lands at the latest note. Exports: the text (.md), a readable .html (images inlined), the quine copy.
 

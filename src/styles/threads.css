@@ -27,12 +27,6 @@
   #unifile-app.th-app:not([data-layout="full"]) { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 }
 #unifile-app.th-app[data-layout="full"] { left: 0; width: 100%; }
-#th-width[hidden] { display: none; }
-#th-update[hidden] { display: none; }
-#th-update { position: relative; }
-#th-update[data-available]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-#th-update[data-busy] svg { animation: th-upd 1s ease-in-out infinite; }
-@keyframes th-upd { 50% { transform: translateY(3px); } }
 
 .th-mut { color: var(--dim); }
 .th-small { font-size: 12.5px; line-height: 1.45; }
@@ -94,6 +88,13 @@
 #th-spectrum[data-open] .th-mk:not(.active) { top: 4px; width: 12px; height: 24px; margin-left: -6px; }
 .th-mk.near:not(.active) { transform: scale(1.3); }
 #th-spectrum[data-moving] .th-mk.active { transform: scale(1.15); }
+/* A search hit's crystal: lit, the others faded back. */
+#th-spectrum[data-found] .th-mk:not(.found) { opacity: .35; }
+.th-mk.found { top: 1px; width: 15px; height: 30px; margin-left: -7.5px; z-index: 2; }
+.th-mk.found svg { filter: drop-shadow(0 0 6px var(--c)); animation: th-found 1.6s ease-in-out infinite; }
+.th-mk.found .mk-r1 { stroke: var(--fg); stroke-width: 8px; }
+.th-mk.found .mk-r2 { stroke-width: 5px; }
+@keyframes th-found { 50% { filter: drop-shadow(0 0 1px var(--c)); } }
 
 #th-labels {
   position: absolute; left: 6px; right: 6px; top: 100%;
@@ -135,7 +136,7 @@
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 #th-name {
-  flex: 1; min-width: 0;
+  flex: 0 1 auto; min-width: 0; margin-right: auto;
   display: flex; align-items: center; gap: 7px;
   height: 38px; padding: 0 6px;
   border: 0; border-radius: 8px; background: none;
@@ -150,8 +151,34 @@
 /* The crystal's silhouette in its colour (the band marker's shape, small). */
 .th-dot { flex: none; width: 9px; height: 18px; background: var(--c, var(--tc));
   clip-path: polygon(50% 0, 100% 25%, 100% 77.8%, 50% 100%, 0 77.8%, 0 25%); }
-#th-dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pending); }
-#th-dirty[hidden] { display: none; }
+/* Not yet saved to the device: a dot on the caret (the menu's Save row has one too). */
+.th-caret { position: relative; }
+#th-name.needs-save .th-caret::after { content: ''; position: absolute; top: -2px; right: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--pending); }
+.th-view-tag { flex: none; font: 600 11px/1 -apple-system, system-ui, sans-serif; color: var(--tc); border: 1px solid var(--tc-line); border-radius: 6px; padding: 3px 5px; }
+.th-view-tag[hidden] { display: none; }
+#th-find { flex: none; color: var(--fg-mut); }
+
+/* Search: the field spreads across the whole header. */
+#th-search { display: none; }
+#unifile-app[data-search] #th-name, #unifile-app[data-search] #th-find { display: none; }
+#unifile-app[data-search] #th-search {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 6px;
+  height: 36px; margin: 0 2px; padding: 0 0 0 10px;
+  border: 1.5px solid var(--tc); border-radius: 10px;
+  background: var(--bg-alt); color: var(--fg-mut);
+  animation: th-grow .16s ease-out;
+}
+@keyframes th-grow { from { transform: scaleX(.3); transform-origin: right; opacity: 0; } }
+#th-q {
+  flex: 1; min-width: 0; height: 100%;
+  border: 0; outline: none; background: none; padding: 0;
+  font: 16px/1 -apple-system, system-ui, sans-serif; color: var(--fg);     /* 16px: no iOS focus zoom */
+  -webkit-user-select: text; user-select: text;
+}
+#th-q::-webkit-search-cancel-button { display: none; }
+#th-q-close { flex: none; width: 34px; height: 34px; color: var(--fg-mut); }
+#unifile-app[data-search] #th-compose, #unifile-app[data-search] #th-jump { display: none; }
 
 .th-seg {
   flex: none;
@@ -233,6 +260,94 @@
 }
 .th-done-note .th-mut { font-weight: 400; font-size: 12.5px; }
 
+/* A note's header actions: the link button shows on hover (always, on touch it lives in ⋯). */
+.th-c-acts { display: flex; align-items: center; }
+.th-c-link {
+  border: 0; background: none; color: var(--dim);
+  width: 28px; height: 24px; border-radius: 6px; padding: 0;
+  display: none; align-items: center; justify-content: center; cursor: pointer;
+}
+.th-c-link:hover { background: var(--bg-alt); color: var(--tc); }
+@media (hover: hover) { .th-c:hover .th-c-link, .th-c-link:focus-visible { display: flex; } }
+
+/* Note references: a chip inside a sentence, a preview card on a line of its own. */
+.th-ref-chip {
+  display: inline-flex; align-items: center; gap: 5px; vertical-align: baseline;
+  max-width: 100%; padding: 1px 7px 1px 6px; margin: 0 1px;
+  border: 1px solid color-mix(in srgb, var(--c, var(--tc)) 55%, var(--line)); border-radius: 7px;
+  background: color-mix(in srgb, var(--c, var(--tc)) 9%, transparent);
+  color: var(--fg) !important; text-decoration: none !important;
+  font-size: .9em; font-weight: 600; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer; -webkit-user-select: none; user-select: none;
+}
+.th-ref-chip .th-dot { width: 6px; height: 12px; background: var(--c); }
+.th-ref-chip .th-ref-when { font-weight: 400; color: var(--dim); }
+.th-ref-chip.missing { color: var(--dim) !important; font-weight: 400; font-style: italic; cursor: default; }
+.th-ed .th-ref-chip { cursor: default; }
+.th-ref-card {
+  position: relative; display: block;
+  margin: 4px 0 8px; padding: 7px 10px 8px 12px;
+  border: 1px solid var(--line); border-left: 4px solid var(--c);
+  border-radius: 8px; background: var(--bg-alt);
+  cursor: pointer; overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+.th-ref-card:hover { border-color: color-mix(in srgb, var(--c) 55%, var(--line)); border-left-color: var(--c); }
+.th-ref-card:focus-visible { outline: 2px solid var(--c); outline-offset: 1px; }
+.th-ref-card.missing { color: var(--dim); font-style: italic; font-size: 14px; border-left-color: var(--line); cursor: default; }
+.th-ref-card.missing[data-ref] { cursor: pointer; }
+.th-ref-head { display: flex; align-items: center; gap: 7px; font-size: 13px; margin-bottom: 3px; min-width: 0; }
+.th-ref-head b { color: var(--c); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-ref-head .th-dot { width: 7px; height: 14px; background: var(--c); }
+.th-ref-when { flex: none; color: var(--dim); font-size: 12px; }
+.th-ref-body { font-size: 14.5px; line-height: 1.45; color: var(--fg); }
+.th-ref-body > :last-child { margin-bottom: 0; }
+.th-ref-body .th-img { max-height: 140px; cursor: inherit; }
+.th-ref-body .th-check { pointer-events: none; }
+.th-ref-card.is-long .th-ref-body {
+  max-height: 6.2em; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+.th-ref-more { margin-top: 2px; font-size: 12.5px; font-weight: 600; color: var(--c); }
+
+/* Search results: one row per note, the words marked in context. */
+.th-s-hint { margin-top: 18vh; }
+.th-s-crystals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 2px 10px; font-size: 12px; }
+.th-s-crystal {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px 5px 8px; border-radius: 9px;
+  border: 1.5px solid color-mix(in srgb, var(--c) 55%, var(--line)); background: var(--bg);
+  font: 600 13px/1 -apple-system, system-ui, sans-serif; color: var(--fg); cursor: pointer;
+}
+.th-s-crystal .th-dot { width: 6px; height: 12px; background: var(--c); }
+.th-s-crystal.sel { background: var(--c); color: var(--on-tc); border-color: var(--c); }
+.th-s-crystal.sel .th-dot { background: var(--on-tc); }
+.th-s-count { margin: 2px 4px 8px; font: 600 11.5px/1 -apple-system, system-ui, sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+.th-s-hit {
+  margin: 0 0 8px; padding: 7px 10px 9px 12px;
+  border: 1.5px solid var(--line); border-left: 4px solid var(--c); border-radius: 10px;
+  background: var(--bg); cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.th-s-hit:hover { border-color: color-mix(in srgb, var(--c) 45%, var(--line)); border-left-color: var(--c); }
+.th-s-hit.sel { border-color: var(--c); background: color-mix(in srgb, var(--c) 8%, var(--bg)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 25%, transparent); }
+.th-s-head { display: flex; align-items: center; gap: 7px; min-height: 26px; font-size: 13px; }
+.th-s-head .th-dot { background: var(--c); }
+.th-s-head b { color: var(--c); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-s-when { flex: none; color: var(--dim); font-size: 12px; }
+.th-s-go {
+  margin-left: auto; flex: none;
+  padding: 5px 10px; border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--c) 50%, var(--line)); background: var(--bg);
+  font: 600 12.5px/1 -apple-system, system-ui, sans-serif; color: var(--c); cursor: pointer;
+}
+.th-s-hit.sel .th-s-go { background: var(--c); color: var(--on-tc); border-color: var(--c); }
+.th-s-snip { margin-top: 3px; font-size: 14.5px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+.th-s-hit mark, .th-s-crystals mark, mark.th-hl {
+  background: color-mix(in srgb, #ffcc00 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px;
+}
+
 /* Tasks (in notes and in the list) */
 .th-tasklist { list-style: none; padding-left: 0 !important; }
 .th-task { display: flex; align-items: flex-start; gap: 8px; padding: 2px 0; }
@@ -251,7 +366,12 @@
 }
 .th-task.done > .th-task-text, .th-trow.done .th-task-text { color: var(--dim); text-decoration: line-through; }
 
-.th-tbar { display: flex; justify-content: center; margin: 4px 0 12px; }
+.th-tbar { position: relative; display: flex; justify-content: center; margin: 4px 0 12px; }
+.th-tback {
+  position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  border: 0; background: none; padding: 6px 4px; cursor: pointer;
+  font: 600 13px/1 -apple-system, system-ui, sans-serif; color: var(--tc);
+}
 .th-seg-sm button { padding: 6px 14px; }
 .th-tlist { list-style: none; margin: 0; padding: 0; }
 .th-trow {

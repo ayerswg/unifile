@@ -8,7 +8,7 @@
  * colour (`--tc`, also `--accent`, so outlines, buttons and links follow).
  *
  * Phone-first and built for a tall, thin window: one column, the band, a slim
- * thread header (name · Thread|Tasks · ⋯), the scroller and the composer.
+ * header (the crystal's name = THE menu · ⌕ search), the scroller and the composer.
  *
  * ONE document per device: there is no document list and no back arrow — the
  * shell still keeps its record through ShellLibrary (autosave, Save =
@@ -44,8 +44,10 @@ import { BUILD, isDevChannel, newerBuild, remoteBuild, formatBuild, formatCommit
 import {
   parse, serialize, sortThreads, onBand, isRetired, retiresAt, findThread, addThread, addComment,
   toggleTask, threadTasks, taskCounts, colorAt, spectrumGradient, openSpot, NAME_MAX,
+  noteRef, parseNoteRef, refFromText, findNote,
 } from '../core/threads/model.js';
 import { renderComment, inline, esc } from '../core/threads/markdown.js';
+import { searchNotes, searchThreads, parseTerms, markHtml, noteText, termRanges } from '../core/threads/search.js';
 import { Composer } from './composer.js';
 import { appMarkHtml, CRYSTAL } from '../core/brand.js';
 import { formatShortcut } from '../core/keys.js';
@@ -58,12 +60,11 @@ const APP = 'threads';
 const MAX_EDGE = 2000;
 
 const ICONS = {
-  update: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
-  expand: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>',
-  collapse: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l5 5-5 5M20 7l-5 5 5 5"/></svg>',
-  dots: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
   top: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5h12M12 20V9M7 14l5-5 5 5"/></svg>',
   bottom: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19h12M12 4v11M7 10l5 5 5-5"/></svg>',
+  search: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></svg>',
+  close: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  link: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
   caret: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
 };
 
@@ -93,9 +94,11 @@ This is your first crystal. Its thread is what you are reading now.
 
 - [x] open {crystal}
 - [ ] tap a box to tick it off
-- [ ] switch to **Tasks** (top right) to see what is left — tap a task there to jump back to its place in the thread
+- [ ] open **Tasks** from the menu (tap the crystal's name) to see what is left — tap a task there to jump back to its place in the thread
 
-Paste an image straight into the box below, or select a word and paste a link to turn it into a link. **Aa** shows the formatting buttons.`, now - 30000);
+Paste an image straight into the box below, or select a word and paste a link to turn it into a link. **Aa** shows the formatting buttons.
+
+A note's ⋯ → **Copy link** copies a link to it; paste that into another note and it shows a preview you can tap to jump back. The ⌕ at the top right searches every note of every crystal.`, now - 30000);
   addComment(t, 'When a crystal is done, open its menu (tap its name) → **Complete**. It stays on the band, faded, for three full days, then moves to the archive — its whole thread kept, clear as the day you closed it.', now);
   return serialize(m);
 }
@@ -117,10 +120,13 @@ export class ThreadsApp {
     this._lockWindowScroll();
     this._bindBand();
     this._bindList();
+    this._bindListKeys();
     this._bindComposer();
     this._bindKeys();
 
     this._loadDocument(data, { first: true });
+    this._openHash();
+    addEventListener('hashchange', () => this._openHash());
 
     if (IS_QUINE) {
       const draft = loadDraft();
@@ -230,9 +236,9 @@ export class ThreadsApp {
     this._persistSoon();
   }
 
+  /** Unsaved to the device: a dot on the menu caret (and on the menu's Save row). */
   _refreshDirty() {
-    const el = document.getElementById('th-dirty');
-    if (el) el.hidden = !(this.lib ? this.lib.needsSave : this.isDirty);
+    document.getElementById('th-name')?.classList.toggle('needs-save', !!(this.lib ? this.lib.needsSave : this.isDirty));
   }
 
   // ── Shell ─────────────────────────────────────────────────────────────────
@@ -249,15 +255,9 @@ export class ThreadsApp {
         <div id="th-labels"></div>
       </div>
       <header id="th-head">
-        <button id="th-name" aria-label="Crystal menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-caret">${ICONS.caret}</span></button>
-        <span id="th-dirty" title="Not saved to the device" hidden></span>
-        <div class="th-seg" role="tablist">
-          <button data-view="thread" role="tab">Thread</button>
-          <button data-view="tasks" role="tab">Tasks <b class="th-count"></b></button>
-        </div>
-        <button id="th-width" class="wr-icon-btn" hidden></button>
-        <button id="th-update" class="wr-icon-btn" title="Update — reinstall the latest build" aria-label="Update to the latest build" hidden>${ICONS.update}</button>
-        <button id="th-menu" class="wr-icon-btn" title="Menu" aria-label="Menu">${ICONS.dots}</button>
+        <button id="th-name" aria-label="Menu"><span class="th-dot"></span><span class="th-name-text"></span><span class="th-view-tag" hidden>Tasks</span><span class="th-caret">${ICONS.caret}</span></button>
+        <label id="th-search">${ICONS.search}<input id="th-q" type="search" placeholder="Search every note" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search every note"><button id="th-q-close" type="button" class="wr-icon-btn" title="Close search (Esc)" aria-label="Close search">${ICONS.close}</button></label>
+        <button id="th-find" class="wr-icon-btn" title="Search (${formatShortcut('Mod-k')})" aria-label="Search">${ICONS.search}</button>
       </header>
       <main id="th-main">
         <div id="th-scroll"><div id="th-list"></div></div>
@@ -271,18 +271,10 @@ export class ThreadsApp {
         <div id="wr-modal" role="dialog" aria-modal="true"></div>
       </div>`;
 
-    document.getElementById('th-name').addEventListener('click', () => this.active ? this._threadMenu() : this._newThreadSheet());
-    document.getElementById('th-menu').addEventListener('click', () => this._appMenu());
-    const upd = document.getElementById('th-update');
-    upd.hidden = IS_QUINE || location.protocol === 'file:' || !('serviceWorker' in navigator);
-    upd.addEventListener('click', () => this._forceUpdate());
-    document.getElementById('th-width').addEventListener('click', () => this._setLayout(this._layout() === 'full' ? 'column' : 'full'));
+    document.getElementById('th-name').addEventListener('click', () => this._menu());
+    document.getElementById('th-find').addEventListener('click', () => this.openSearch());
+    this._bindSearch();
     this._applyLayout();
-    addEventListener('resize', () => this._refreshWidthBtn());
-    root.querySelector('.th-seg').addEventListener('click', (e) => {
-      const v = e.target.closest('[data-view]')?.dataset.view;
-      if (v) this.setView(v);
-    });
     document.getElementById('wr-overlay').addEventListener('click', (e) => {
       if (e.target.id === 'wr-overlay') this._closeSheet();
     });
@@ -329,13 +321,7 @@ export class ThreadsApp {
     const name = document.querySelector('#th-name .th-name-text');
     name.textContent = t ? t.name : 'Start a crystal';
     document.getElementById('th-name').classList.toggle('is-done', !!t?.done);
-    const counts = t ? taskCounts(t) : { open: 0, total: 0 };
-    document.querySelector('.th-count').textContent = counts.open ? String(counts.open) : '';
-    document.querySelectorAll('.th-seg [data-view]').forEach(b => {
-      b.classList.toggle('active', b.dataset.view === this.view);
-      b.setAttribute('aria-selected', String(b.dataset.view === this.view));
-    });
-    document.querySelector('.th-seg').hidden = !t;
+    document.querySelector('#th-name .th-view-tag').hidden = !t || this.view !== 'tasks';
   }
 
   _renderComposer() {
@@ -366,6 +352,7 @@ export class ThreadsApp {
   /** Open another thread. */
   select(t, { view } = {}) {
     if (!t) return;
+    if (this.search) this.closeSearch({ restore: false });
     this.active = t;
     this.editing = null;
     if (view) this.view = view;
@@ -386,10 +373,11 @@ export class ThreadsApp {
     const dark = this._isDark();
     const threads = this._bandThreads();
     marks.innerHTML = threads.map(t => {
-      const cls = ['th-mk', t === this.active ? 'active' : '', t.done ? 'done' : '', isRetired(t) ? 'retired' : ''].join(' ');
+      const cls = ['th-mk', t === this.active ? 'active' : '', t === this.found ? 'found' : '', t.done ? 'done' : '', isRetired(t) ? 'retired' : ''].join(' ');
       return `<span class="${cls}" data-key="${t.opened}" style="left:${(t.spectrum * 100).toFixed(2)}%;--c:${colorAt(t.spectrum, dark)}">${MARKER_SVG}</span>`;
     }).join('');
-    if (document.getElementById('th-spectrum').hasAttribute('data-open')) this._renderLabels();
+    document.getElementById('th-spectrum').toggleAttribute('data-found', !!this.found);
+    if (document.getElementById('th-spectrum').hasAttribute('data-open')) this._renderLabels(this.found);
   }
 
   /** Every name under the band, stacked into lanes so none overlap. */
@@ -398,7 +386,7 @@ export class ThreadsApp {
     const dark = this._isDark();
     const threads = this._bandThreads();
     if (!threads.length) {
-      wrap.innerHTML = '<div class="th-lb-empty">No crystals yet — double-click the band or use ⋯ → New crystal</div>';
+      wrap.innerHTML = '<div class="th-lb-empty">No crystals yet — double-click the band or use the menu → New crystal</div>';
       wrap.style.height = '';
       return;
     }
@@ -531,6 +519,12 @@ export class ThreadsApp {
     const list = document.getElementById('th-list');
     const scroll = document.getElementById('th-scroll');
     const t = this.active;
+    if (this.search) {
+      list.className = 'is-search';
+      list.innerHTML = this._searchHtml();
+      this._refreshJump();
+      return;
+    }
     list.className = this.view === 'tasks' && t ? 'is-tasks' : 'is-thread';
     if (!t) {
       list.innerHTML = this._emptyHtml();
@@ -569,8 +563,8 @@ export class ThreadsApp {
       }
       out.push(`<article class="th-c" data-at="${c.at}">
         <header><time datetime="${new Date(c.at).toISOString()}" title="${esc(new Date(c.at).toLocaleString())}">${esc(fmtTime(c.at))}</time>
-        <button class="th-c-more" data-act="comment-menu" aria-label="Note menu">⋯</button></header>
-        <div class="th-c-body">${renderComment(c.body, { imageSrc: this._imageSrc }) || '<p class="th-mut">(empty)</p>'}</div>
+        <span class="th-c-acts"><button class="th-c-link" data-act="copy-link" title="Copy link to this note" aria-label="Copy link to this note">${ICONS.link}</button><button class="th-c-more" data-act="comment-menu" aria-label="Note menu">⋯</button></span></header>
+        <div class="th-c-body">${renderComment(c.body, { imageSrc: this._imageSrc, renderRef: this._renderRef }) || '<p class="th-mut">(empty)</p>'}</div>
       </article>`);
     }
     if (!comments.length) out.push('<div class="th-hint">Nothing here yet — write the first note below.</div>');
@@ -590,6 +584,7 @@ export class ThreadsApp {
     const open = all.filter(x => !x.done);
     const shown = this.taskFilter === 'all' ? all : open;
     const bar = `<div class="th-tbar">
+      <button class="th-tback" data-act="to-thread" title="Back to the thread (Alt+T)">‹ Thread</button>
       <div class="th-seg th-seg-sm">
         <button data-filter="open" class="${this.taskFilter === 'open' ? 'active' : ''}">To do <b>${open.length}</b></button>
         <button data-filter="all" class="${this.taskFilter === 'all' ? 'active' : ''}">All <b>${all.length}</b></button>
@@ -604,7 +599,7 @@ export class ThreadsApp {
       <li class="th-trow${x.done ? ' done' : ''}" data-at="${x.at}" data-task="${x.nth}">
         <button class="th-check" type="button" data-task="${x.nth}" role="checkbox" aria-checked="${x.done}" aria-label="${x.done ? 'Done' : 'To do'}"></button>
         <button class="th-tjump" data-act="jump" title="Show this task in the thread">
-          <span class="th-task-text">${inline(x.text, { imageSrc: this._imageSrc }) || '<i>(empty)</i>'}</span>
+          <span class="th-task-text">${inline(x.text, { imageSrc: this._imageSrc, renderRef: this._renderRef }) || '<i>(empty)</i>'}</span>
           <span class="th-tmeta">${esc(fmtDay(x.at))} · ${esc(fmtTime(x.at))} ↗</span>
         </button>
       </li>`).join('') + '</ul>';
@@ -622,6 +617,13 @@ export class ThreadsApp {
   _bindList() {
     const list = document.getElementById('th-list');
     list.addEventListener('click', (e) => {
+      if (this.search) { this._searchClick(e); return; }
+      const ref = e.target.closest('[data-ref]');
+      if (ref && !ref.closest('.th-ed') && !e.target.closest('a[href^="http"], a[href^="mailto"]')) {
+        e.preventDefault();
+        this._goToRef(ref.dataset.ref);
+        return;
+      }
       const check = e.target.closest('.th-check');
       if (check) {
         const host = check.closest('[data-at]');
@@ -643,7 +645,17 @@ export class ThreadsApp {
       else if (act === 'all-threads') this._threadsSheet();
       else if (act === 'reopen') this._setDone(false);
       else if (act === 'comment-menu') this._commentMenu(+art.dataset.at);
+      else if (act === 'copy-link') this._copyLink(this.active, this._comment(art.dataset.at));
+      else if (act === 'to-thread') this.setView('thread');
       else if (act === 'jump') this._jumpTo(+art.dataset.at, +art.dataset.task);
+    });
+  }
+
+  _bindListKeys() {
+    document.getElementById('th-list').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const ref = e.target.closest?.('.th-ref-card[data-ref]');
+      if (ref) { e.preventDefault(); this._goToRef(ref.dataset.ref); }
     });
   }
 
@@ -686,6 +698,7 @@ export class ThreadsApp {
     const modal = this._openSheet(`
       <div class="wr-sheet-head">Note · ${esc(fmtDay(c.at))} ${esc(fmtTime(c.at))}</div>
       <div class="wr-menu">
+        <button data-m="link">Copy link</button>
         <button data-m="edit">Edit</button>
         <button data-m="copy">Copy text</button>
         <button data-m="delete" class="th-danger">Delete note…</button>
@@ -694,7 +707,9 @@ export class ThreadsApp {
       const m = e.target.closest('[data-m]')?.dataset.m;
       if (!m) return;
       this._closeSheet();
-      if (m === 'edit') {
+      if (m === 'link') {
+        this._copyLink(this.active, c);
+      } else if (m === 'edit') {
         this._startEdit(c.at);
       } else if (m === 'copy') {
         try { await navigator.clipboard.writeText(c.body); this._toast('Copied'); } catch { this._toast('Could not copy'); }
@@ -724,6 +739,8 @@ export class ThreadsApp {
     if (!host || !c) return;
     this._editBox = new Composer(host, {
       compact: true,
+      refChip: this._refChip,
+      refFromText,
       placeholder: 'Empty — Save deletes the note',
       imageSrc: this._imageSrc,
       onImages: (files) => this._storeImages(files),
@@ -755,6 +772,8 @@ export class ThreadsApp {
   _bindComposer() {
     this.composer = new Composer(document.getElementById('th-compose'), {
       placeholder: 'Message',
+      refChip: this._refChip,
+      refFromText,
       imageSrc: this._imageSrc,
       onImages: (files) => this._storeImages(files),
       onSubmit: () => this._post(),
@@ -819,6 +838,238 @@ export class ThreadsApp {
     return out;
   }
 
+  // ── Note references (Slack's "Copy link") ─────────────────────────────────
+
+  /**
+   * A note's link: the app's own URL with the reference as its hash (it opens
+   * {crystal} on that note), or the bare token where there is no web address
+   * (a quine on file:).  Pasted into a note it becomes a reference — a
+   * preview card on a line of its own, a chip inside a sentence.
+   */
+  async _copyLink(t, c) {
+    if (!t || !c) return;
+    const tok = noteRef(t, c);
+    const link = /^https?:$/.test(location.protocol) ? `${location.origin}${location.pathname}#${tok}` : tok;
+    if (await copyText(link)) this._toast('Link copied — paste it into a note to quote this one');
+    else this._toast('Could not copy the link');
+  }
+
+  /** A reference in a rendered note: the preview card (own line) or a chip. */
+  _renderRef = (ref, { block = false } = {}) => {
+    const { thread: t, comment: c } = ref ? findNote(this.model, ref) : { thread: null, comment: null };
+    const tok = esc(ref?.token ?? '');
+    if (!c) {
+      const what = t ? `a note in ${esc(t.name)} that is no longer there` : 'a note that is no longer here';
+      return block
+        ? `<div class="th-ref-card missing"${t ? ` data-ref="${tok}"` : ''}>↪ ${what}</div>`
+        : '<span class="th-ref-chip missing">↪ missing note</span>';
+    }
+    const color = colorAt(t.spectrum, this._isDark());
+    const when = `${esc(fmtDay(c.at))} · ${esc(fmtTime(c.at))}`;
+    if (!block) {
+      return `<a class="th-ref-chip" href="#${tok}" data-ref="${tok}" style="--c:${color}" title="Open this note"><span class="th-dot"></span>${esc(t.name)} <span class="th-ref-when">${when}</span></a>`;
+    }
+    // A short note shows whole; a long one is cut to a few lines (the card opens it all).
+    const plain = noteText(c.body);
+    const long = plain.length > 280 || plain.split('\n').length > 5 || /```|~~~/.test(c.body);
+    const body = renderComment(c.body, { imageSrc: this._imageSrc, renderRef: (r) => this._renderRef(r, { block: false }) });
+    return `<div class="th-ref-card${long ? ' is-long' : ''}" role="link" tabindex="0" data-ref="${tok}" style="--c:${color}" title="Open this note">
+      <div class="th-ref-head"><span class="th-dot"></span><b>${esc(t.name)}</b><span class="th-ref-when">${when}${t.done ? ' · ✓' : ''}</span></div>
+      <div class="th-ref-body">${body || '<p class="th-mut">(empty)</p>'}</div>
+      ${long ? '<div class="th-ref-more">Open the whole note ›</div>' : ''}
+    </div>`;
+  };
+
+  /** A reference inside the composer: a chip that is one unit (Backspace takes it whole). */
+  _refChip = (ref) => {
+    const r = typeof ref === 'string' ? parseNoteRef(ref) : ref;
+    if (!r) return esc(String(ref ?? ''));
+    const { thread: t, comment: c } = findNote(this.model, r);
+    const color = t ? colorAt(t.spectrum, this._isDark()) : 'var(--dim)';
+    const label = c ? `${esc(t.name)} · ${esc(fmtDay(c.at))} ${esc(fmtTime(c.at))}` : 'missing note';
+    return `<span class="th-ref-chip" contenteditable="false" data-ref="${esc(r.token)}" style="--c:${color}"><span class="th-dot"></span>${label}</span>`;
+  };
+
+  /** A reference in the exported page: plain text. */
+  _staticRef = (ref) => {
+    const { thread: t, comment: c } = ref ? findNote(this.model, ref) : {};
+    return c ? `<i>↪ ${esc(t.name)} · ${esc(new Date(c.at).toLocaleString())}</i>` : '<i>↪ a missing note</i>';
+  };
+
+  _goToRef(token) {
+    const r = parseNoteRef(token);
+    const { thread: t, comment: c } = r ? findNote(this.model, r) : {};
+    if (!t) { this._toast('That note is no longer here'); return; }
+    this._showNote(t, c?.at ?? null);
+    if (!c) this._toast('That note was deleted — here is its crystal');
+  }
+
+  /** Opened with `#crystal:…/…` (a copied link followed from outside the app). */
+  _openHash() {
+    let h = location.hash;
+    try { h = decodeURIComponent(h); } catch { /* keep */ }
+    const tok = refFromText(h);
+    if (!tok) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    this._closeSheet();
+    this._goToRef(tok);
+  }
+
+  /** Open a crystal's thread on one note: scrolled to, flashed, the search terms marked. */
+  _showNote(t, at, { terms = [] } = {}) {
+    if (this.search) this.closeSearch({ restore: false });
+    this.active = t;
+    this.view = 'thread';
+    this.editing = null;
+    this._renderAll({ toBottom: true });
+    this._persistSoon();
+    if (at == null) return;
+    const art = document.querySelector(`#th-list .th-c[data-at="${at}"]`);
+    if (!art) return;
+    if (terms.length) markTerms(art.querySelector('.th-c-body'), terms);
+    art.scrollIntoView({ block: 'center' });
+    art.classList.remove('flash');
+    void art.offsetWidth;
+    art.classList.add('flash');
+  }
+
+  // ── Search (the header's ⌕) ───────────────────────────────────────────────
+
+  /**
+   * The header becomes one search field and the stream the matching NOTES of
+   * every crystal (newest first, the words marked in context).  Tapping a hit
+   * lights its crystal on the band; tapping it again, its Open button or
+   * Enter opens the crystal's thread on that note.
+   */
+  _bindSearch() {
+    const q = document.getElementById('th-q');
+    q.addEventListener('input', () => {
+      if (!this.search) return;
+      this.search.q = q.value;
+      this._selectHit(-1, { render: false });
+      this._renderBody();
+      document.getElementById('th-scroll').scrollTop = 0;
+    });
+    q.addEventListener('keydown', (e) => {
+      if (!this.search) return;
+      const n = this._hits?.length ?? 0;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!n) return;
+        const down = e.key === 'ArrowDown';
+        const i = this.search.sel < 0 ? (down ? 0 : n - 1) : (this.search.sel + (down ? 1 : -1) + n) % n;
+        this._selectHit(i);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const hit = this._hits?.[Math.max(0, this.search.sel)];
+        if (hit && (this.search.sel >= 0 || !matchMedia('(pointer: coarse)').matches)) this._openHit(hit);
+        else q.blur();                                  // a phone's "search" key: drop the keyboard, read the list
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeSearch();
+      }
+    });
+    document.getElementById('th-q-close').addEventListener('click', (e) => { e.preventDefault(); this.closeSearch(); });
+  }
+
+  openSearch() {
+    const q = document.getElementById('th-q');
+    if (!this.search) {
+      this._closeSheet();
+      if (this.editing != null) { this.editing = null; this._editValue = null; }
+      this._flushDraft();
+      this.search = { q: '', sel: -1, scroll: document.getElementById('th-scroll').scrollTop };
+      q.value = '';
+      document.getElementById('unifile-app').setAttribute('data-search', '');
+      this._renderBody();
+    }
+    q.focus();
+    q.select();
+  }
+
+  closeSearch({ restore = true } = {}) {
+    if (!this.search) return;
+    const { scroll } = this.search;
+    this.search = null;
+    this._hits = null;
+    this.found = null;
+    document.getElementById('unifile-app').removeAttribute('data-search');
+    document.getElementById('th-q').blur();
+    this._renderBand();
+    if (restore) {
+      this._renderBody();
+      document.getElementById('th-scroll').scrollTop = scroll;
+      this._refreshJump();
+    }
+  }
+
+  _searchHtml() {
+    const q = this.search.q;
+    const terms = parseTerms(q);
+    if (!terms.length) {
+      this._hits = [];
+      return '<div class="th-hint th-s-hint">Search every note in every crystal.<br><span class="th-mut">All the words must appear · "quote" a phrase · the crystal\'s name counts too</span></div>';
+    }
+    const dark = this._isDark();
+    const hits = this._hits = searchNotes(this.model, q);
+    const names = searchThreads(this.model, q);
+    const out = [];
+    if (names.length) {
+      out.push(`<div class="th-s-crystals"><span class="th-mut">Crystals</span>${names.map(t =>
+        `<button class="th-s-crystal${t === this.found && this.search.sel < 0 ? ' sel' : ''}" data-key="${t.opened}" style="--c:${colorAt(t.spectrum, dark)}"><span class="th-dot"></span>${markHtml(t.name, termRanges(t.name, terms))}</button>`).join('')}</div>`);
+    }
+    out.push(`<div class="th-s-count">${hits.length ? `${hits.length === 200 ? '200+' : hits.length} ${hits.length === 1 ? 'note' : 'notes'}` : 'No notes match'}</div>`);
+    hits.forEach((h, i) => {
+      const t = h.thread, c = h.comment;
+      out.push(`<div class="th-s-hit${i === this.search.sel ? ' sel' : ''}" data-i="${i}" style="--c:${colorAt(t.spectrum, dark)}">
+        <div class="th-s-head"><span class="th-dot"></span><b>${markHtml(t.name, h.nameMarks)}</b>
+          <span class="th-s-when">${esc(fmtDay(c.at))} · ${esc(fmtTime(c.at))}${h.retired ? ' · archived' : t.done ? ' · completed' : ''}</span>
+          <button class="th-s-go" data-act="s-go" title="Open the thread on this note">Open ›</button></div>
+        <div class="th-s-snip">${markHtml(h.snippet.text, h.snippet.marks) || '<i class="th-mut">(an image)</i>'}</div>
+      </div>`);
+    });
+    return out.join('');
+  }
+
+  /** Select a hit: its row lit, its crystal lit on the band. */
+  _selectHit(i, { render = true } = {}) {
+    if (!this.search) return;
+    this.search.sel = i;
+    this.found = this._hits?.[i]?.thread ?? null;
+    this._renderBand();
+    if (!render) return;
+    document.querySelectorAll('#th-list .th-s-hit.sel, #th-list .th-s-crystal.sel').forEach(el => el.classList.remove('sel'));
+    const row = document.querySelector(`#th-list .th-s-hit[data-i="${i}"]`);
+    row?.classList.add('sel');
+    row?.scrollIntoView({ block: 'nearest' });
+  }
+
+  _openHit(hit) {
+    this._showNote(hit.thread, hit.comment.at, { terms: parseTerms(this.search?.q ?? '') });
+  }
+
+  _searchClick(e) {
+    const chip = e.target.closest('.th-s-crystal');
+    if (chip) {
+      const t = findThread(this.model, +chip.dataset.key);
+      if (!t) return;
+      if (chip.classList.contains('sel')) { this._showNote(t, null); return; }
+      this._selectHit(-1);
+      this.found = t;
+      this._renderBand();
+      chip.classList.add('sel');
+      return;
+    }
+    const row = e.target.closest('.th-s-hit');
+    if (!row) return;
+    const i = +row.dataset.i;
+    const hit = this._hits?.[i];
+    if (!hit) return;
+    if (e.target.closest('[data-act="s-go"]') || this.search.sel === i) { this._openHit(hit); return; }
+    this._selectHit(i);
+  }
+
   // ── Threads: new, rename, re-rank, complete, delete ──────────────────────
 
   _pickerHtml(value, except = null) {
@@ -878,37 +1129,6 @@ export class ThreadsApp {
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     modal.querySelector('#th-new-go').addEventListener('click', go);
     setTimeout(() => name.focus(), 60);
-  }
-
-  _threadMenu() {
-    const t = this.active;
-    const c = taskCounts(t);
-    const modal = this._openSheet(`
-      <div class="wr-sheet-head th-sheet-tc"><span class="th-dot"></span>${esc(t.name)}
-        <span class="th-mut th-head-meta">${t.comments.length} ${t.comments.length === 1 ? 'note' : 'notes'} · ${c.open}/${c.total} tasks open</span></div>
-      <div class="wr-menu">
-        <button data-m="rename">Rename…</button>
-        <button data-m="rank">Re-rank on the spectrum…</button>
-        ${t.done ? '<button data-m="reopen">Reopen crystal</button>' : '<button data-m="done">✓ Complete crystal</button>'}
-        <button data-m="delete" class="th-danger">Delete crystal…</button>
-        <hr>
-        <button data-m="all">All crystals</button>
-        <button data-m="new">New crystal</button>
-      </div>`);
-    modal.addEventListener('click', (e) => {
-      const m = e.target.closest('[data-m]')?.dataset.m;
-      if (!m) return;
-      this._closeSheet();
-      ({
-        rename: () => this._renameThread(),
-        rank: () => this._rankSheet(),
-        done: () => this._setDone(true),
-        reopen: () => this._setDone(false),
-        delete: () => this._deleteThread(),
-        all: () => this._threadsSheet(),
-        new: () => this._newThreadSheet(),
-      })[m]?.();
-    });
   }
 
   _renameThread() {
@@ -997,7 +1217,12 @@ export class ThreadsApp {
   _bindKeys() {
     document.addEventListener('keydown', (e) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (e.key === 'Escape') { this._closeSheet(); return; }
+      if (e.key === 'Escape') {
+        if (!document.getElementById('wr-overlay').hidden) this._closeSheet();
+        else if (this.search) this.closeSearch();
+        return;
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); this.openSearch(); return; }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save(); return; }
       if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.lib.save({ major: true }); return; }
       if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); this._step(e.key === 'ArrowLeft' ? -1 : 1); return; }
@@ -1005,6 +1230,7 @@ export class ThreadsApp {
       if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); this.setView(this.view === 'tasks' ? 'thread' : 'tasks'); return; }
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') || document.activeElement?.isContentEditable;
       if (typing || !document.getElementById('wr-overlay').hidden) return;
+      if (e.key === '/' && !mod) { e.preventDefault(); this.openSearch(); return; }
       const s = document.getElementById('th-scroll');
       if (e.key === 'Home') { e.preventDefault(); s.scrollTop = 0; }
       if (e.key === 'End') { e.preventDefault(); s.scrollTop = s.scrollHeight; }
@@ -1013,35 +1239,65 @@ export class ThreadsApp {
 
   // ── The app menu ──────────────────────────────────────────────────────────
 
-  _appMenu() {
+  /**
+   * THE menu — the header's only one (the crystal's name opens it): this
+   * crystal (Tasks / Thread, rename, re-rank, complete, delete), the crystals
+   * (all, new), the document (save, history, restore, text, export) and the
+   * app (width, update, guide, settings, about).
+   */
+  _menu() {
+    const t = this.active;
     const lib = this.lib;
+    const c = t ? taskCounts(t) : null;
     const desktop = matchMedia('(pointer: fine)').matches;
-    const modal = this._openSheet(`
-      <div class="wr-sheet-head">{crystal}</div>
-      <div class="wr-menu">
-        <button data-act="new-thread">New crystal</button>
-        <button data-act="threads">All crystals</button>
+    const canForce = !IS_QUINE && location.protocol !== 'file:' && 'serviceWorker' in navigator;
+    const head = t
+      ? `<div class="wr-sheet-head th-sheet-tc"><span class="th-dot"></span>${esc(t.name)}
+          <span class="th-mut th-head-meta">${t.comments.length} ${t.comments.length === 1 ? 'note' : 'notes'} · ${c.open}/${c.total} tasks open</span></div>`
+      : '<div class="wr-sheet-head">{crystal}</div>';
+    const crystal = t ? `
+        ${this.view === 'tasks'
+          ? '<button data-m="thread">Back to the thread</button>'
+          : `<button data-m="tasks">Tasks${c.open ? ` <span class="wr-menu-ver">${c.open} open</span>` : ''}</button>`}
+        <button data-m="rename">Rename…</button>
+        <button data-m="rank">Re-rank on the spectrum…</button>
+        ${t.done ? '<button data-m="reopen">Reopen crystal</button>' : '<button data-m="done">✓ Complete crystal</button>'}
+        <button data-m="delete" class="th-danger">Delete crystal…</button>
+        <hr>` : '';
+    const modal = this._openSheet(`${head}
+      <div class="wr-menu">${crystal}
+        <button data-m="all">All crystals</button>
+        <button data-m="new">New crystal</button>
         <hr>
-        <button data-act="save"${lib.needsSave && lib.nextVersion ? '' : ' disabled'}>Save a copy${lib.nextVersion ? ` <span class="wr-menu-ver">${lib.nextVersion}</span>` : ''} to device${lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
-        ${lib.nextMajor ? `<button data-act="save-major">Save as new major <span class="wr-menu-ver">${lib.nextMajor}</span></button>` : ''}
-        <button data-act="history">History${lib.savedVersion ? ` <span class="wr-menu-ver">${lib.savedVersion}</span>` : ''}</button>
-        <button data-act="restore">Restore from a file…</button>
-        <button data-act="source">Edit as text…</button>
-        <button data-act="export">Export…</button>
+        <button data-m="save"${lib.needsSave && lib.nextVersion ? '' : ' disabled'}>Save a copy${lib.nextVersion ? ` <span class="wr-menu-ver">${lib.nextVersion}</span>` : ''} to device${lib.needsSave ? ' <span class="wr-menu-dot"></span>' : ''}</button>
+        ${lib.nextMajor ? `<button data-m="save-major">Save as new major <span class="wr-menu-ver">${lib.nextMajor}</span></button>` : ''}
+        <button data-m="history">History${lib.savedVersion ? ` <span class="wr-menu-ver">${lib.savedVersion}</span>` : ''}</button>
+        <button data-m="restore">Restore from a file…</button>
+        <button data-m="source">Edit as text…</button>
+        <button data-m="export">Export…</button>
         <hr>
-        ${this._canWiden() ? `<button data-act="layout">${this._layout() === 'full' ? 'Narrow column' : 'Full width'} <span class="wr-menu-ver">${formatShortcut('Mod-Shift-\\')}</span></button>` : ''}
-        ${desktop ? '<button data-act="narrow">Narrow window</button>' : ''}
-        <button data-act="guide">Guide</button>
-        <button data-act="settings">Settings</button>
-        <button data-act="about">About</button>
+        ${this._canWiden() ? `<button data-m="layout">${this._layout() === 'full' ? 'Narrow column' : 'Full width'} <span class="wr-menu-ver">${formatShortcut('Mod-Shift-\\')}</span></button>` : ''}
+        ${desktop ? '<button data-m="narrow">Narrow window</button>' : ''}
+        ${canForce ? `<button data-m="update">Update — reinstall the latest build${this._updateAvailable ? ' <span class="wr-menu-dot"></span>' : ''}</button>` : ''}
+        <button data-m="guide">Guide</button>
+        <button data-m="settings">Settings</button>
+        <button data-m="about">About</button>
       </div>`);
     modal.addEventListener('click', (e) => {
-      const act = e.target.closest('button')?.dataset.act;
-      if (!act) return;
+      const m = e.target.closest('[data-m]')?.dataset.m;
+      if (!m) return;
       this._closeSheet();
       ({
-        'new-thread': () => this._newThreadSheet(),
-        threads: () => this._threadsSheet(),
+        tasks: () => this.setView('tasks'),
+        thread: () => this.setView('thread'),
+        rename: () => this._renameThread(),
+        rank: () => this._rankSheet(),
+        done: () => this._setDone(true),
+        reopen: () => this._setDone(false),
+        delete: () => this._deleteThread(),
+        search: () => this.openSearch(),
+        all: () => this._threadsSheet(),
+        new: () => this._newThreadSheet(),
         save: () => lib.save(),
         'save-major': () => lib.save({ major: true }),
         history: () => this._openHistory(),
@@ -1050,10 +1306,11 @@ export class ThreadsApp {
         export: () => this._openExport(),
         layout: () => this._setLayout(this._layout() === 'full' ? 'column' : 'full'),
         narrow: () => { this._setLayout('column'); this._narrow(true); },
+        update: () => this._forceUpdate(),
         guide: () => this._openGuide(),
         settings: () => this._openSettings(),
         about: () => this._openAbout(),
-      })[act]?.();
+      })[m]?.();
     });
   }
 
@@ -1167,7 +1424,7 @@ export class ThreadsApp {
       return `<section style="border-left:4px solid ${c};padding:4px 0 4px 14px;margin:0 0 28px">
         <h2 style="color:${c};margin:0 0 4px">${esc(t.name)}${t.done ? ' ✓' : ''}</h2>
         <p style="color:#888;margin:0 0 12px;font-size:13px">Opened ${esc(new Date(t.opened).toLocaleString())}${t.done ? ` · completed ${esc(new Date(t.done).toLocaleString())}` : ''}</p>
-        ${[...t.comments].sort((a, b) => a.at - b.at).map(x => `<div style="margin:0 0 14px"><div style="color:#888;font-size:12px">${esc(new Date(x.at).toLocaleString())}</div>${renderComment(x.body, { imageSrc: this._imageSrc })}</div>`).join('')}
+        ${[...t.comments].sort((a, b) => a.at - b.at).map(x => `<div style="margin:0 0 14px"><div style="color:#888;font-size:12px">${esc(new Date(x.at).toLocaleString())}</div>${renderComment(x.body, { imageSrc: this._imageSrc, renderRef: this._staticRef })}</div>`).join('')}
       </section>`;
     }).join('');
   }
@@ -1271,9 +1528,8 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
    * The app is fluid: it fills the window at every width ('full', the
    * default). On a wide screen it can instead be a centred ≤ 520px column
    * ('column').  The choice is a
-   * user pref (`thrLayout`): the ⇔ button in the header (shown only when the
-   * window is wide enough for it to matter), ⋯ → Full width / Narrow column,
-   * Settings, Mod+Shift+\.
+   * user pref (`thrLayout`): the menu → Full width / Narrow column (shown only
+   * when the window is wide enough for it to matter), Settings, Mod+Shift+\.
    */
   _layout() { return this.prefs?.thrLayout === 'column' ? 'column' : 'full'; }
 
@@ -1288,17 +1544,6 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
 
   _applyLayout() {
     document.getElementById('unifile-app').dataset.layout = this._layout();
-    this._refreshWidthBtn();
-  }
-
-  _refreshWidthBtn() {
-    const b = document.getElementById('th-width');
-    if (!b) return;
-    const full = this._layout() === 'full';
-    b.hidden = !this._canWiden();
-    b.innerHTML = full ? ICONS.collapse : ICONS.expand;
-    b.title = full ? 'Narrow column' : 'Full width';
-    b.setAttribute('aria-label', b.title);
   }
 
   // ── A tall, thin window on the desktop ────────────────────────────────────
@@ -1355,7 +1600,7 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
       try {
         const remote = await this._fetchRemoteVersion();
         if (!newerBuild(remote, BUILD)) return;
-        document.getElementById('th-update')?.setAttribute('data-available', '');
+        this._updateAvailable = true;           // a dot on the menu's Update row
         if (isDevChannel()) {
           this._toast(`New build ${formatBuild(remote, { commit: true })} — updating…`, { duration: 10000 });
           this._applyUpdate();
@@ -1367,7 +1612,7 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
   }
 
   /**
-   * The header's ⤓ button: reinstall the app from the server, whatever the
+   * The menu's Update row: reinstall the app from the server, whatever the
    * version check thinks. The gentle path (`_applyUpdate`) relies on the service
    * worker noticing a new build; when a phone holds on to an old worker or a
    * stale HTTP cache, that never happens. This one cannot miss: save the
@@ -1377,8 +1622,6 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
   async _forceUpdate() {
     if (this._forcing) return;
     this._forcing = true;
-    const btn = document.getElementById('th-update');
-    btn?.setAttribute('data-busy', '');
     this._toast('Updating…', { duration: 15000 });
     try { this._flushDraft(); await this._persistNow(); } catch { /* best effort */ }
     this._reloading = true; // the controllerchange listener must not reload mid-way
@@ -1464,6 +1707,41 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid #ddd;color:#555}.th-
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
+
+/** Copy text: the async clipboard, else the old selection trick (file:, older WebKit). */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* no */ }
+  ta.remove();
+  return ok;
+}
+
+/** Wrap every occurrence of the terms in `root`'s text in `<mark class="th-hl">`. */
+function markTerms(root, terms) {
+  if (!root || !terms.length) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim()) nodes.push(n);
+  for (const n of nodes) {
+    const rs = termRanges(n.data, terms);
+    for (let k = rs.length - 1; k >= 0; k--) {
+      const [a, b] = rs[k];
+      const mid = n.splitText(a);
+      mid.splitText(b - a);
+      const mark = document.createElement('mark');
+      mark.className = 'th-hl';
+      mid.parentNode.replaceChild(mark, mid);
+      mark.appendChild(mid);
+    }
+  }
+}
 
 const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
 
@@ -1555,11 +1833,23 @@ Any number of crystals can be open at once.</p>
 <h2>Tasks</h2>
 <ul>
 <li>Use the task-list button (or type <code>[] </code> at the start of a line) to make tasks; tick a box to close it.</li>
-<li><b>Tasks</b> (top right, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the crystal's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
+<li><b>Tasks</b> (in the menu under the crystal's name, <kbd>Alt</kbd>+<kbd>T</kbd>) lists the crystal's tasks — <i>To do</i> or <i>All</i>. Tap a task's text to jump to the note it came from. Typing in the box there adds a task.</li>
+</ul>
+<h2>Links between notes</h2>
+<ul>
+<li>A note's ⋯ → <b>Copy link</b> (or the link button that appears when you hover a note) copies a link to that one note.</li>
+<li>Paste it into another note: on a line of its own it shows a preview — the whole note when it is short, its first lines when it is long — and inside a sentence a small chip. Tap either to jump to the note, in its own crystal.</li>
+<li>The link also works from outside the app: open it on this device and {crystal} opens on that note.</li>
+</ul>
+<h2>Search</h2>
+<ul>
+<li>The <b>⌕</b> at the top right (<kbd>Ctrl</kbd>+<kbd>K</kbd>, or <kbd>/</kbd>) turns the header into a search field and the stream into every matching note of every crystal, newest first, the words highlighted.</li>
+<li>Every word must appear (in the note or its crystal's name); put a phrase in "quotes" to keep it together.</li>
+<li>Tap a result to light its crystal on the band; tap it again (or <b>Open</b>, or <kbd>Enter</kbd>) to open that crystal's thread on the note. <kbd>Esc</kbd> or × closes the search.</li>
 </ul>
 <h2>Width</h2>
-<p>{crystal} fills the window at any width. On a wide screen the <b>⇔</b> button in the header (or ⋯ → Narrow column, Settings, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\\</kbd>) gathers it into a narrow column in the middle, and the same button spreads it out again.</p>
+<p>{crystal} fills the window at any width. On a wide screen the menu (tap the crystal's name → Narrow column, or Settings, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\\</kbd>) gathers it into a narrow column in the middle, and the same entry spreads it out again.</p>
 <h2>Completing</h2>
-<p>Tap the crystal's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (⋯ → All crystals), where you can still read or reopen it.</p>
+<p>Tap the crystal's name → <b>Complete</b>. It stays on the band, faded, for three full days, then moves to the archive (the menu → All crystals), where you can still read or reopen it.</p>
 <h2>Saving</h2>
 <p>Everything is remembered on this device as you go — there is one set of crystals per device. <b>Save a copy</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes them out as a plain-text file, <code>crystals-A00.uni</code>, <code>crystals-A01.uni</code>… and keeps the version in History; <b>Restore from a file</b> brings a copy back.</p>`;

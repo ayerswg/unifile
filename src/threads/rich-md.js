@@ -128,6 +128,7 @@ function nodeMd(n, ctx) {
       return `[${label}](${href.replace(/[()\s]/g, encodeURIComponent)})`;
     }
     case 'SPAN': {
+      if (n.dataset?.ref) return n.dataset.ref;               // a note reference chip = its token
       if (n.classList?.contains('th-img-missing') && n.dataset.asset) return `![${escapeAlt(n.dataset.alt || '')}](${n.dataset.asset})`;
       let out = kids();
       if (/font-weight:\s*(bold|[6-9]00)/.test(style) && !ctx.b) out = wrap('**', out);

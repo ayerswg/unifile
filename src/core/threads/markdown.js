@@ -9,7 +9,9 @@
  * Links are limited to http(s) and mailto (anything else renders as text).
  */
 
-import { tasksOf } from './model.js';
+import { tasksOf, refRe, parseNoteRef, REF_SOURCE } from './model.js';
+
+const REF_LINE = new RegExp(`^\\s*(${REF_SOURCE})\\s*$`);
 
 export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -46,8 +48,12 @@ export function linkSelection(selected, pasted) {
 /**
  * Render a comment body.
  * @param {string} body
- * @param {{ assets?: object, imageSrc?: (name) => string|null }} [opts]
+ * @param {{ assets?: object, imageSrc?: (name) => string|null,
+ *   renderRef?: (ref, { block: boolean }) => string }} [opts]
  *   `imageSrc(name)` resolves an asset name to a data URI (null = missing).
+ *   `renderRef(ref)` draws a note reference (`crystal:…/…`, see model.js) —
+ *   `block: true` for a line that is nothing but the reference (the preview
+ *   card), else an inline chip.  Without it a reference stays text.
  */
 export function renderComment(body, opts = {}) {
   const lines = String(body ?? '').split('\n');
@@ -105,6 +111,12 @@ export function renderComment(body, opts = {}) {
       list.items.push(`<li>${inline(item[2], opts)}</li>`);
       continue;
     }
+    const refLine = opts.renderRef && REF_LINE.exec(line);
+    if (refLine) {
+      flushPara(); flushList();
+      out.push(opts.renderRef(parseNoteRef(refLine[1]), { block: true }));
+      continue;
+    }
     if (list && /^\s{2,}\S/.test(line)) {          // a wrapped list item
       list.items[list.items.length - 1] = list.items[list.items.length - 1].replace(/<\/li>$/, `<br>${inline(line.trim(), opts)}</li>`);
       continue;
@@ -137,6 +149,8 @@ export function inline(text, opts = {}) {
     const inner = inline(label.replace(/\\([[\]])/g, '$1'), opts);
     return keep(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`);
   });
+  // note references (before the escapes and bare URLs)
+  if (opts.renderRef) s = s.replace(refRe(), (m) => keep(opts.renderRef(parseNoteRef(m), { block: false })));
   // \x escapes
   s = s.replace(/\\([\\`*_[\]()#~!>+.-])/g, (_, c) => keep(esc(c)));
   // bare URLs
@@ -213,6 +227,7 @@ export function plainText(text) {
   return String(text ?? '')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '[$1]')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(refRe(), '↪')
     .replace(/[*_~`]+/g, '')
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
     .replace(/^\s*\[[ xX]\]\s*/, '')

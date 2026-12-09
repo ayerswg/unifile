@@ -155,3 +155,64 @@ test('editorHtml: one div per line, lists, tasks, quotes, code', () => {
     + '<blockquote><div>q</div></blockquote><pre>x &lt; y</pre>');
   assert.equal(editorHtml(''), '<div><br></div>');
 });
+
+// ── note references + search ────────────────────────────────────────────────
+
+import { noteRef, parseNoteRef, refFromText, findNote, compactStamp, parseCompact } from '../src/core/threads/model.js';
+import { searchNotes, searchThreads, parseTerms, snippet, termRanges, markHtml, noteText, fold } from '../src/core/threads/search.js';
+
+test('note references: token, parse, paste forms, lookup', () => {
+  const m = parse(DOC);
+  const roof = m.threads.find(t => t.name === 'Roof');
+  const c = roof.comments[1];
+  const tok = noteRef(roof, c);
+  assert.equal(tok, 'crystal:20261201T100000Z/20261202T093000Z');
+  assert.equal(parseCompact(compactStamp(c.at)), c.at);
+  assert.deepEqual(parseNoteRef(tok), { thread: roof.opened, at: c.at, token: tok });
+  assert.equal(parseNoteRef('crystal:2026/x'), null);
+  assert.equal(refFromText(` ${tok} `), tok);
+  assert.equal(refFromText(`https://dev.unifile.app/pwa-thr/#${tok}`), tok);
+  assert.equal(refFromText(`see ${tok}`), null);
+  assert.equal(refFromText('https://example.com'), null);
+  assert.equal(findNote(m, tok).comment, c);
+  assert.equal(findNote(m, 'crystal:20200101T000000Z/20200101T000000Z').thread, null);
+});
+
+test('note references render as a card on their own line, a chip inline', () => {
+  const tok = 'crystal:20261201T100000Z/20261202T093000Z';
+  const seen = [];
+  const renderRef = (ref, { block }) => { seen.push([ref.token, block]); return block ? '<div class="card"></div>' : '<a class="chip"></a>'; };
+  const html = renderComment(`see ${tok} here\n${tok}\nafter`, { renderRef });
+  assert.match(html, /<p>see <a class="chip"><\/a> here<\/p><div class="card"><\/div><p>after<\/p>/);
+  assert.deepEqual(seen, [[tok, false], [tok, true]]);
+  // without a renderer it is plain text; inside a URL's hash it is left alone
+  assert.match(renderComment(tok), /<p>crystal:/);
+  assert.doesNotMatch(inline(`https://x.app/#${tok}`, { renderRef }), /chip/);
+  assert.equal(plainText(`see ${tok}`), 'see ↪');
+});
+
+test('search: terms, folding, snippets, marks', () => {
+  assert.deepEqual(parseTerms('Roof  "get a" roof'), ['roof', 'get a']);
+  assert.equal(fold('Café'), 'cafe');
+  assert.deepEqual(termRanges('a Roof roof', ['roof']), [[2, 6], [7, 11]]);
+  const long = 'word '.repeat(40) + 'needle ' + 'tail '.repeat(40);
+  const s = snippet(long, ['needle']);
+  assert.ok(s.text.startsWith('…') && s.text.endsWith('…'));
+  assert.equal(s.text.slice(s.marks[0][0], s.marks[0][1]), 'needle');
+  assert.equal(markHtml('a <b> c', [[2, 5]]), 'a <mark>&lt;b&gt;</mark> c');
+  assert.equal(noteText('**Called** the [contractor](https://x.com).\n- [ ] get a quote'), 'Called the contractor.\nget a quote');
+});
+
+test('search: message level, every term in the note or its crystal name, newest first', () => {
+  const m = parse(DOC);
+  const hits = searchNotes(m, 'quote');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].thread.name, 'Roof');
+  assert.match(markHtml(hits[0].snippet.text, hits[0].snippet.marks), /<mark>quote<\/mark>/);
+  assert.equal(searchNotes(m, 'roof quote').length, 1);         // "roof" from the crystal's name
+  assert.equal(searchNotes(m, 'roof').length, 2);
+  assert.ok(searchNotes(m, 'roof')[0].comment.at > searchNotes(m, 'roof')[1].comment.at);
+  assert.equal(searchNotes(m, 'nothing-like-this').length, 0);
+  assert.equal(searchNotes(m, '  ').length, 0);
+  assert.deepEqual(searchThreads(m, 'tax').map(t => t.name), ['Taxes']);
+});

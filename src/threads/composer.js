@@ -100,7 +100,7 @@ export class Composer {
   get value() { return domToMarkdown(this.ed); }
 
   set value(md) {
-    this.ed.innerHTML = (md && editorHtml(md, { imageSrc: this.o.imageSrc })) || EMPTY;
+    this.ed.innerHTML = (md && editorHtml(md, { imageSrc: this.o.imageSrc, renderRef: this.o.refChip })) || EMPTY;
     this._refreshEmpty();
   }
 
@@ -681,6 +681,15 @@ export class Composer {
     if (files.length) { e.preventDefault(); await this._images(files); return; }
     const text = cd.getData('text/plain');
     const sel = getSelection();
+    // A copied note link becomes a reference chip (its preview shows once sent).
+    const chip = this.o.refChip && this.o.refFromText?.(text);
+    if (chip) {
+      e.preventDefault();
+      if (this._closest('pre')) document.execCommand('insertText', false, chip);
+      else document.execCommand('insertHTML', false, `${this.o.refChip(chip)}&nbsp;`);
+      this._changed();
+      return;
+    }
     const url = asUrl(text);
     if (url && !sel.isCollapsed && sel.toString().trim()) {
       e.preventDefault();
